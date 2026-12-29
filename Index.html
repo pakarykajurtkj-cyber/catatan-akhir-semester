@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="theme-color" content="#1e40af">
+  <meta name="color-scheme" content="light">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Catatan Hasil Pengamatan Kekurangan Guru pada Semester Sebelumnya</title>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Bootstrap Icons via CDN -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+
+  <!-- Chart.js & chartjs-plugin-datalabels via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js" defer></script>
+
+  <!-- Custom CSS & @media print -->
+  <?!= include('Styles'); ?>
+</head>
+<body class="bg-slate-50 text-slate-900">
+
+  <noscript>
+    <div style="padding:20px;margin:16px;border:1px solid #fecaca;background:#fef2f2;color:#7f1d1d;border-radius:12px;font-family:sans-serif;font-size:14px;">
+      Aplikasi ini membutuhkan <strong>JavaScript</strong> agar dapat berjalan dengan baik. Silakan aktifkan JavaScript pada pengaturan browser Anda (Chrome, Firefox, Safari, Edge, atau Opera).
+    </div>
+  </noscript>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" aria-live="polite"></div>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" class="hidden-el fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl px-6 py-5 shadow-xl border border-slate-200 flex items-center gap-3.5 max-w-xs w-full">
+      <div class="w-7 h-7 border-[3px] border-blue-200 border-t-blue-700 rounded-full animate-spin shrink-0"></div>
+      <div class="min-w-0">
+        <p id="loading-text" class="text-sm font-semibold text-slate-800">Memproses...</p>
+        <p class="text-xs text-slate-500">Mohon tunggu sebentar</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- HALAMAN AUTENTIKASI (LOGIN & REGISTRASI) -->
+  <?!= include('AuthView'); ?>
+
+  <!-- APLIKASI UTAMA (SETELAH LOGIN) -->
+  <div id="app-section" class="hidden-el min-h-screen-safe flex flex-col">
+
+    <!-- Header Atas -->
+    <header id="app-header" class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-800 to-indigo-700 text-white flex items-center justify-center shadow-sm shrink-0">
+            <i class="bi bi-clipboard2-data-fill text-lg"></i>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-sm sm:text-base font-bold text-slate-900 truncate">
+              Catatan Hasil Pengamatan Kekurangan Guru
+            </h1>
+            <p class="text-[11px] sm:text-xs text-slate-500 truncate">Semester Sebelumnya &bull; Instrumen 7 Aspek Pengamatan</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2.5 shrink-0">
+          <div class="hidden sm:block text-right">
+            <p id="header-user-name" class="text-sm font-semibold text-slate-800 leading-tight">-</p>
+            <div class="flex items-center justify-end gap-1.5 mt-0.5"><span id="header-user-role" class="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">-</span><span id="header-user-school" class="hidden md:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 truncate max-w-[200px]">-</span></div>
+          </div>
+          <button type="button" onclick="handleLogout()"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs sm:text-sm font-semibold transition"
+            title="Keluar dari akun">
+            <i class="bi bi-box-arrow-right"></i>
+            <span class="hidden md:inline">Keluar</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigasi Tab Berbasis Role -->
+      <nav id="app-nav" class="border-t border-slate-100 bg-white">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto">
+          <button type="button" id="nav-dashboard" onclick="switchView('dashboard')" class="nav-tab active">
+            <i class="bi bi-speedometer2"></i>
+            <span>Dashboard</span>
+          </button>
+          <button type="button" id="nav-data" onclick="switchView('data')" class="nav-tab">
+            <i class="bi bi-table"></i>
+            <span>Data Pengamatan</span>
+          </button>
+          <button type="button" id="nav-print" onclick="switchView('print')" class="nav-tab role-admin-kepsek hidden-el">
+            <i class="bi bi-printer"></i>
+            <span>Cetak Laporan</span>
+          </button>
+          <button type="button" id="nav-users" onclick="switchView('users')" class="nav-tab role-admin-only hidden-el">
+            <i class="bi bi-people"></i>
+            <span>Manajemen Akun</span>
+          </button>
+        </div>
+      </nav>
+    </header>
+
+    <!-- Konten Utama -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6">
+
+      <!-- VIEW 1: DASHBOARD -->
+      <?!= include('Dashboard'); ?>
+
+      <!-- VIEW 2: DATA PENGAMATAN (CRUD + VERIFIKASI) -->
+      <section id="view-data" class="hidden-el space-y-4">
+        <div class="card-surface p-4 sm:p-5 flex flex-col gap-3.5">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">Data Catatan Hasil Pengamatan</h2>
+              <p class="text-xs sm:text-sm text-slate-500" id="data-subtitle">
+                Kelola 7 aspek pengamatan sesuai instrumen evaluasi, pencarian, filter semester/status, serta verifikasi.
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="btn-add-observasi" onclick="openObservasiModal(null)"
+                class="role-admin-guru hidden-el inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm transition">
+                <i class="bi bi-plus-lg"></i>
+                <span>Tambah Catatan</span>
+              </button>
+              <button type="button" onclick="switchView('print')"
+                class="role-admin-kepsek hidden-el inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold transition">
+                <i class="bi bi-printer"></i>
+                <span>Pratinjau Cetak</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Search & Filter Controls -->
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 pt-2 border-t border-slate-100">
+            <div class="md:col-span-4 relative">
+              <i class="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"></i>
+              <input type="text" id="data-search" oninput="debouncedSearch()" placeholder="Cari nama guru, NUPTK, mapel, aspek..."
+                class="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 bg-slate-50/70 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 text-sm outline-none transition">
+            </div>
+            <div class="md:col-span-3">
+              <select id="data-filter-school" onchange="syncFiltersAndReload('data')"
+                class="role-admin-only hidden-el w-full px-3 py-2 rounded-xl border border-blue-200 bg-blue-50/60 text-sm font-medium text-blue-900 focus:border-blue-600 outline-none">
+                <option value="semua">Semua Satuan Pendidikan</option>
+                <option value="SMP Tut Wuri Handayani Makassar">SMP Tut Wuri Handayani Makassar</option>
+                <option value="SMAS Tut Wuri Handayani Makassar">SMAS Tut Wuri Handayani Makassar</option>
+                <option value="SMKS Handayani Makassar">SMKS Handayani Makassar</option>
+              </select>
+              <div id="data-school-locked-badge" class="hidden-el w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-xs font-semibold text-slate-700 truncate flex items-center gap-1.5">
+                <i class="bi bi-building text-blue-700"></i>
+                <span id="data-school-locked-text">-</span>
+              </div>
+            </div>
+            <div class="md:col-span-2">
+              <select id="data-filter-semester" onchange="syncFiltersAndReload('data')"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-700 focus:border-blue-600 outline-none">
+                <option value="semua">Semua Semester</option>
+              </select>
+            </div>
+            <div class="md:col-span-3">
+              <select id="data-filter-status" onchange="syncFiltersAndReload('data')"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-700 focus:border-blue-600 outline-none">
+                <option value="semua">Semua Status</option>
+                <option value="Menunggu Verifikasi">Menunggu Verifikasi</option>
+                <option value="Terverifikasi">Terverifikasi</option>
+                <option value="Dibatalkan">Dibatalkan</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tabel Data Pengamatan -->
+        <div class="card-surface overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                <tr>
+                  <th class="px-3.5 py-3 font-semibold text-center w-11">No</th>
+                  <th class="px-3.5 py-3 font-semibold min-w-[165px]">Identitas Pengisi</th>
+                  <th class="px-3.5 py-3 font-semibold min-w-[125px]">Semester / Tgl</th>
+                  <th class="px-3.5 py-3 font-semibold min-w-[195px]">Aspek &amp; Uraian Kekurangan</th>
+                  <th class="px-3.5 py-3 font-semibold min-w-[155px]">Dampak Pembelajaran</th>
+                  <th class="px-3.5 py-3 font-semibold text-center w-20">Nilai</th>
+                  <th class="px-3.5 py-3 font-semibold min-w-[165px]">Rencana Tindak Lanjut</th>
+                  <th class="px-3.5 py-3 font-semibold text-center min-w-[135px]">Status</th>
+                  <th class="px-3.5 py-3 font-semibold text-center min-w-[140px]">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="observasi-table-body" class="divide-y divide-slate-100">
+                <tr>
+                  <td colspan="9" class="px-4 py-10 text-center text-slate-500">Memuat data pengamatan...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: PRATINJAU & CETAK LAPORAN (ADMIN & KEPALA SEKOLAH) -->
+      <section id="print-section" class="hidden-el space-y-4">
+        <div id="print-toolbar" class="card-surface p-4 sm:p-5 space-y-4 no-print">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">Pratinjau &amp; Cetak Laporan</h2>
+              <p class="text-xs sm:text-sm text-slate-500">Format mengikuti Instrumen Evaluasi &amp; Refleksi Pembelajaran (7 Aspek Pengamatan).</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="print-paper-size" onchange="applyPrintPaperSize()"
+                class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-700 outline-none">
+                <option value="A4">Kertas A4 (210 × 297 mm)</option>
+                <option value="F4">Kertas F4 / Folio (215 × 330 mm)</option>
+                <option value="Letter">Kertas Letter (215.9 × 279.4 mm)</option>
+              </select>
+              <button type="button" onclick="triggerPrint()"
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm transition">
+                <i class="bi bi-printer-fill"></i>
+                <span>Cetak / Simpan PDF</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Form Pengaturan Kop & Tanda Tangan Kepala Sekolah (Terpisah per Satuan Pendidikan) -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 pt-3 border-t border-slate-100">
+            <div class="lg:col-span-3">
+              <label for="cfg-nama-sekolah" class="block text-[11px] font-semibold text-slate-600 mb-1">Satuan Pendidikan</label>
+              <select id="cfg-nama-sekolah" onchange="handlePrintSchoolChange()"
+                class="w-full px-3 py-2 rounded-xl border border-blue-200 bg-blue-50/50 text-sm font-semibold text-blue-900 outline-none focus:border-blue-600">
+                <option value="SMP Tut Wuri Handayani Makassar">SMP Tut Wuri Handayani Makassar</option>
+                <option value="SMAS Tut Wuri Handayani Makassar">SMAS Tut Wuri Handayani Makassar</option>
+                <option value="SMKS Handayani Makassar">SMKS Handayani Makassar</option>
+              </select>
+            </div>
+            <div class="lg:col-span-3">
+              <label for="cfg-alamat-sekolah" class="block text-[11px] font-semibold text-slate-600 mb-1">Alamat Sekolah</label>
+              <input type="text" id="cfg-alamat-sekolah" placeholder="Alamat lengkap sekolah"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:border-blue-600">
+            </div>
+            <div class="lg:col-span-1">
+              <label for="cfg-kota" class="block text-[11px] font-semibold text-slate-600 mb-1">Kota</label>
+              <input type="text" id="cfg-kota" placeholder="Makassar"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:border-blue-600">
+            </div>
+            <div class="lg:col-span-3">
+              <label for="cfg-nama-kepsek" class="block text-[11px] font-semibold text-slate-600 mb-1">Nama Kepala Sekolah</label>
+              <input type="text" id="cfg-nama-kepsek" placeholder="Nama lengkap &amp; gelar Kepsek"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:border-blue-600">
+            </div>
+            <div class="lg:col-span-2">
+              <label for="cfg-nuptk-kepsek" class="block text-[11px] font-semibold text-slate-600 mb-1">NRKS Kepsek</label>
+              <div class="flex gap-1.5">
+                <input type="text" id="cfg-nuptk-kepsek" placeholder="NRKS"
+                  class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:border-blue-600">
+                <button type="button" onclick="saveSchoolSettingsHandler()"
+                  class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shrink-0"
+                  title="Simpan data sekolah &amp; Kepala Sekolah ini">
+                  <i class="bi bi-save"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Kertas Pratinjau Cetak -->
+        <div id="print-paper" class="print-paper-preview">
+          <!-- Kop Laporan -->
+          <div class="border-b-2 border-blue-900 pb-3 mb-4">
+            <p class="text-[10px] font-bold uppercase tracking-widest text-blue-800">Instrumen Evaluasi &amp; Refleksi Pembelajaran</p>
+            <h2 class="text-base sm:text-xl font-extrabold text-slate-900 mt-0.5 leading-snug">
+              Hasil Pengamatan Kekurangan Guru Pada Semester Sebelumnya
+            </h2>
+            <p id="print-school-meta" class="text-xs text-slate-700 mt-1">
+              Satuan Pendidikan: Nama Satuan Pendidikan / Sekolah &bull; Alamat Sekolah
+            </p>
+            <p class="text-xs text-slate-600 mt-0.5" id="print-period-label">
+              Periode Semester: Semua Semester &bull; Status: Semua Status
+            </p>
+          </div>
+
+          <!-- Ringkasan Statistik Cetak -->
+          <div class="grid grid-cols-5 gap-2 mb-4 text-center">
+            <div class="border border-slate-400 rounded p-2">
+              <div class="text-[10px] uppercase font-semibold text-slate-600">Total Catatan</div>
+              <div class="text-base font-bold text-slate-900" id="print-kpi-total">0</div>
+            </div>
+            <div class="border border-slate-400 rounded p-2">
+              <div class="text-[10px] uppercase font-semibold text-amber-800">Menunggu</div>
+              <div class="text-base font-bold text-slate-900" id="print-kpi-pending">0</div>
+            </div>
+            <div class="border border-slate-400 rounded p-2">
+              <div class="text-[10px] uppercase font-semibold text-emerald-800">Terverifikasi</div>
+              <div class="text-base font-bold text-slate-900" id="print-kpi-verified">0</div>
+            </div>
+            <div class="border border-slate-400 rounded p-2">
+              <div class="text-[10px] uppercase font-semibold text-rose-800">Dibatalkan</div>
+              <div class="text-base font-bold text-slate-900" id="print-kpi-cancelled">0</div>
+            </div>
+            <div class="border border-slate-400 rounded p-2">
+              <div class="text-[10px] uppercase font-semibold text-blue-800">Rata-rata</div>
+              <div class="text-base font-bold text-slate-900" id="print-kpi-avg">0%</div>
+            </div>
+          </div>
+
+          <!-- Gambar Grafik Hasil Render Chart.js -->
+          <div id="print-chart-section" class="mb-4 text-center print-keep-together">
+            <p class="text-[11px] font-bold uppercase text-slate-800 mb-1.5">Grafik Persentase Penilaian per Aspek Pengamatan (7 Aspek)</p>
+            <img id="print-chart-image" src="" alt="Grafik Garis Persentase Pengamatan"
+              class="print-chart-img mx-auto max-w-full border border-slate-300 rounded p-2 bg-white hidden-el">
+            <p id="print-chart-empty" class="text-xs text-slate-500 italic">Tidak ada data grafik untuk dicetak.</p>
+          </div>
+
+          <!-- Bagian B: Rincian Hasil Pengamatan -->
+          <p class="text-xs font-extrabold uppercase text-blue-900 mb-1.5">B. Rincian Hasil Pengamatan Kekurangan &amp; Kendala</p>
+          <table class="print-table">
+            <thead>
+              <tr>
+                <th style="width: 30px;">No</th>
+                <th style="width: 15%;">Guru &amp; Identitas</th>
+                <th style="width: 16%;">Aspek Pengamatan</th>
+                <th>Uraian Kekurangan / Kendala yang Ditemukan</th>
+                <th style="width: 16%;">Dampak terhadap Pembelajaran</th>
+                <th style="width: 50px;">Nilai</th>
+                <th style="width: 15%;">Rencana Tindak Lanjut / Perbaikan</th>
+                <th style="width: 11%;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="print-table-body"></tbody>
+          </table>
+
+          <!-- Bagian C + Area Tanda Tangan Ganda diikat bersama agar tidak terpisah sendiri ke halaman berikutnya -->
+          <div class="print-tail-block mt-4">
+            <div id="print-section-c" class="print-keep-together">
+              <p class="text-xs font-extrabold uppercase text-blue-900 mb-1">C. Kebutuhan Pendampingan &amp; Catatan Tambahan</p>
+              <div class="border border-slate-400 rounded p-2.5 text-xs text-slate-800 min-h-[48px]" id="print-kebutuhan-box">
+                <span class="italic text-slate-500">Tidak ada catatan kebutuhan pendampingan.</span>
+              </div>
+            </div>
+
+            <div class="signature-block mt-6 grid grid-cols-2 gap-8 text-xs sm:text-sm text-slate-900">
+              <div class="text-center">
+                <p>Mengetahui,</p>
+                <p class="font-semibold">Kepala Sekolah / Wakil Bidang Kurikulum</p>
+                <div class="h-14"></div>
+                <p id="print-sign-name" class="font-bold underline decoration-slate-900 underline-offset-2">........................................</p>
+                <p id="print-sign-nuptk" class="text-xs text-slate-700 mt-0.5">NRKS. .......................</p>
+              </div>
+              <div class="text-center">
+                <p id="print-sign-date">Kota, .......................</p>
+                <p class="font-semibold">Guru yang Bersangkutan</p>
+                <div class="h-14"></div>
+                <p id="print-sign-guru-name" class="font-bold underline decoration-slate-900 underline-offset-2">........................................</p>
+                <p id="print-sign-guru-nip" class="text-xs text-slate-700 mt-0.5">NUPTK. .......................</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: MANAJEMEN AKUN PENGGUNA (KHUSUS ADMIN) -->
+      <section id="view-users" class="hidden-el space-y-4">
+        <div class="card-surface p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Manajemen Akun Pengguna</h2>
+            <p class="text-xs sm:text-sm text-slate-500">Kelola daftar akun Admin, Kepala Sekolah, dan Guru (password disimpan sebagai hash SHA-256).</p>
+          </div>
+          <button type="button" onclick="loadUsersList()"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 transition self-start sm:self-auto">
+            <i class="bi bi-arrow-clockwise"></i>
+            <span>Refresh Akun</span>
+          </button>
+        </div>
+
+        <div class="card-surface overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3 font-semibold text-center w-12">No</th>
+                  <th class="px-4 py-3 font-semibold">Nama Lengkap</th>
+                  <th class="px-4 py-3 font-semibold">Username</th>
+                  <th class="px-4 py-3 font-semibold text-center">Role</th>
+                  <th class="px-4 py-3 font-semibold">Satuan Pendidikan</th>
+                  <th class="px-4 py-3 font-semibold">Dibuat Pada</th>
+                  <th class="px-4 py-3 font-semibold text-center w-32">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="users-table-body" class="divide-y divide-slate-100">
+                <tr>
+                  <td colspan="7" class="px-4 py-8 text-center text-slate-500">Memuat daftar akun...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: TAMBAH / EDIT PENGAMATAN (SESUAI STRUKTUR FORMULIR PDF) -->
+  <div id="modal-observasi" class="modal-backdrop hidden-el" role="dialog" aria-modal="true">
+    <div class="modal-panel max-w-3xl">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/60">
+        <div>
+          <h3 id="modal-observasi-title" class="text-base font-bold text-slate-900">Tambah Catatan Pengamatan</h3>
+          <p class="text-[11px] text-slate-500">Sesuai Instrumen Hasil Pengamatan Kekurangan Guru (7 Aspek Resmi)</p>
+        </div>
+        <button type="button" onclick="closeModal('modal-observasi')" class="text-slate-400 hover:text-slate-700 text-lg">
+          <i class="bi bi-x-lg"></i>
+        </button>
+      </div>
+
+      <form id="form-observasi" onsubmit="handleSaveObservasi(event)" class="p-5 overflow-y-auto space-y-4">
+        <input type="hidden" id="obs-id">
+
+        <!-- A. Identitas Pengisi -->
+        <div class="space-y-3">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-blue-800 border-b border-blue-100 pb-1">
+            A. Identitas Pengisi
+          </h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="obs-nama-guru" class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap &amp; Gelar <span class="text-rose-500">*</span></label>
+              <input type="text" id="obs-nama-guru" required placeholder="Nama lengkap &amp; gelar guru"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none">
+            </div>
+            <div>
+              <label for="obs-nip-nuptk" class="block text-xs font-semibold text-slate-700 mb-1">NUPTK</label>
+              <input type="text" id="obs-nip-nuptk" placeholder="Nomor NUPTK"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none">
+            </div>
+            <div>
+              <label for="obs-satuan-pendidikan" class="block text-xs font-semibold text-slate-700 mb-1">Satuan Pendidikan <span class="text-rose-500">*</span></label>
+              <select id="obs-satuan-pendidikan" required
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none">
+                <option value="">-- Pilih Satuan Pendidikan --</option>
+                <option value="SMP Tut Wuri Handayani Makassar">SMP Tut Wuri Handayani Makassar</option>
+                <option value="SMAS Tut Wuri Handayani Makassar">SMAS Tut Wuri Handayani Makassar</option>
+                <option value="SMKS Handayani Makassar">SMKS Handayani Makassar</option>
+              </select>
+            </div>
+            <div>
+              <label for="obs-mapel-kelas" class="block text-xs font-semibold text-slate-700 mb-1">Mata Pelajaran / Kelas</label>
+              <input type="text" id="obs-mapel-kelas" placeholder="Contoh: Informatika / X TJKT 1"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none">
+            </div>
+            <div>
+              <label for="obs-semester" class="block text-xs font-semibold text-slate-700 mb-1">Semester / Tahun Ajaran <span class="text-rose-500">*</span></label>
+              <input type="text" id="obs-semester" required placeholder="Contoh: Ganjil 2025/2026" list="semester-suggestions"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none">
+              <datalist id="semester-suggestions">
+                <option value="Ganjil 2025/2026">
+                <option value="Genap 2025/2026">
+                <option value="Ganjil 2026/2027">
+                <option value="Genap 2026/2027">
+              </datalist>
+            </div>
+            <div>
+              <label for="obs-tanggal" class="block text-xs font-semibold text-slate-700 mb-1">Tanggal Pengisian</label>
+              <input type="date" id="obs-tanggal"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none">
+            </div>
+          </div>
+        </div>
+
+        <!-- B. Rincian Hasil Pengamatan Kekurangan & Kendala -->
+        <div class="space-y-3 pt-1">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-blue-800 border-b border-blue-100 pb-1">
+            B. Rincian Hasil Pengamatan Kekurangan &amp; Kendala
+          </h4>
+
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div class="sm:col-span-8">
+              <label for="obs-aspek" class="block text-xs font-semibold text-slate-700 mb-1">Aspek Pengamatan (7 Aspek Resmi) <span class="text-rose-500">*</span></label>
+              <select id="obs-aspek" required onchange="updateAspekHint()"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none">
+                <option value="">-- Pilih Aspek Pengamatan --</option>
+                <option value="Perencanaan Pembelajaran">1. Perencanaan Pembelajaran</option>
+                <option value="Penguasaan &amp; Penyampaian Materi">2. Penguasaan &amp; Penyampaian Materi</option>
+                <option value="Pengelolaan Kelas">3. Pengelolaan Kelas</option>
+                <option value="Pemanfaatan Media &amp; Sumber Belajar">4. Pemanfaatan Media &amp; Sumber Belajar</option>
+                <option value="Penilaian &amp; Umpan Balik">5. Penilaian &amp; Umpan Balik</option>
+                <option value="Kedisiplinan &amp; Administrasi">6. Kedisiplinan &amp; Administrasi</option>
+                <option value="Aspek Lainnya">7. Aspek Lainnya</option>
+              </select>
+              <p id="obs-aspek-hint" class="mt-1 text-[11px] text-blue-700 font-medium min-h-[16px]"></p>
+            </div>
+            <div class="sm:col-span-4">
+              <label for="obs-persentase" class="block text-xs font-semibold text-slate-700 mb-1">Nilai / Persentase (0–100%) <span class="text-rose-500">*</span></label>
+              <input type="number" id="obs-persentase" required min="0" max="100" step="0.1" placeholder="0 - 100"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none">
+            </div>
+          </div>
+
+          <div>
+            <label for="obs-deskripsi" class="block text-xs font-semibold text-slate-700 mb-1">Uraian Kekurangan / Kendala yang Ditemukan <span class="text-rose-500">*</span></label>
+            <textarea id="obs-deskripsi" rows="2" required minlength="5" placeholder="Tuliskan bentuk kekurangan atau kendala yang ditemukan..."
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none"></textarea>
+          </div>
+
+          <div>
+            <label for="obs-dampak" class="block text-xs font-semibold text-slate-700 mb-1">Dampak terhadap Pembelajaran</label>
+            <textarea id="obs-dampak" rows="2" placeholder="Jelaskan dampaknya terhadap proses atau hasil belajar siswa..."
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none"></textarea>
+          </div>
+
+          <div>
+            <label for="obs-tindak-lanjut" class="block text-xs font-semibold text-slate-700 mb-1">Rencana Tindak Lanjut / Perbaikan <span class="text-rose-500">*</span></label>
+            <textarea id="obs-tindak-lanjut" rows="2" required placeholder="Langkah perbaikan / pendampingan pada semester berjalan..."
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none"></textarea>
+          </div>
+        </div>
+
+        <!-- C. Kebutuhan Pendampingan & Catatan Tambahan -->
+        <div class="space-y-2 pt-1">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-blue-800 border-b border-blue-100 pb-1">
+            C. Kebutuhan Pendampingan &amp; Catatan Tambahan
+          </h4>
+          <div>
+            <label for="obs-kebutuhan" class="block text-xs font-semibold text-slate-700 mb-1">Dukungan / Pelatihan / Fasilitas yang Dibutuhkan dari Sekolah</label>
+            <textarea id="obs-kebutuhan" rows="2" placeholder="Opsional: kebutuhan pelatihan, sarana, atau pendampingan dari sekolah..."
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none"></textarea>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+          <button type="button" onclick="closeModal('modal-observasi')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700">
+            Batal
+          </button>
+          <button type="submit" id="btn-save-observasi"
+            class="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm inline-flex items-center gap-1.5">
+            <i class="bi bi-check2-circle"></i>
+            <span>Simpan Data</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: VERIFIKASI & PEMBATALAN (ADMIN / KEPALA SEKOLAH) -->
+  <div id="modal-verifikasi" class="modal-backdrop hidden-el" role="dialog" aria-modal="true">
+    <div class="modal-panel max-w-lg">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/60">
+        <h3 class="text-base font-bold text-slate-900">Verifikasi / Pembatalan Data</h3>
+        <button type="button" onclick="closeModal('modal-verifikasi')" class="text-slate-400 hover:text-slate-700 text-lg">
+          <i class="bi bi-x-lg"></i>
+        </button>
+      </div>
+      <form id="form-verifikasi" onsubmit="handleUpdateStatus(event)" class="p-5 space-y-4">
+        <input type="hidden" id="ver-id">
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-sm">
+          <p class="font-bold text-slate-900" id="ver-summary-title">-</p>
+          <p class="text-xs text-slate-600 mt-0.5" id="ver-summary-sub">-</p>
+        </div>
+
+        <div>
+          <label for="ver-status" class="block text-xs font-semibold text-slate-700 mb-1">Pilih Status <span class="text-rose-500">*</span></label>
+          <select id="ver-status" required onchange="toggleCatatanRequirement()"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm focus:border-blue-600 outline-none">
+            <option value="Terverifikasi">Terverifikasi</option>
+            <option value="Menunggu Verifikasi">Menunggu Verifikasi</option>
+            <option value="Dibatalkan">Dibatalkan</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="ver-catatan" class="block text-xs font-semibold text-slate-700 mb-1">
+            Catatan / Alasan Pembatalan <span id="ver-catatan-req" class="text-rose-500 hidden-el">* (Wajib jika Dibatalkan)</span>
+          </label>
+          <textarea id="ver-catatan" rows="3" placeholder="Tuliskan catatan verifikasi atau alasan pembatalan..."
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-blue-600 outline-none"></textarea>
+        </div>
+
+        <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+          <button type="button" onclick="closeModal('modal-verifikasi')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700">
+            Batal
+          </button>
+          <button type="submit"
+            class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm inline-flex items-center gap-1.5">
+            <i class="bi bi-shield-check"></i>
+            <span>Simpan Status</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: KONFIRMASI HAPUS -->
+  <div id="modal-hapus" class="modal-backdrop hidden-el" role="dialog" aria-modal="true">
+    <div class="modal-panel max-w-md">
+      <div class="p-6 text-center space-y-3">
+        <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 mx-auto flex items-center justify-center text-2xl">
+          <i class="bi bi-trash3-fill"></i>
+        </div>
+        <h3 class="text-base font-bold text-slate-900">Konfirmasi Hapus Data</h3>
+        <p id="hapus-message" class="text-sm text-slate-600">Apakah Anda yakin ingin menghapus data ini? Tindakan ini tidak dapat dibatalkan.</p>
+        <div class="pt-3 flex items-center justify-center gap-2.5">
+          <button type="button" onclick="closeModal('modal-hapus')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700">
+            Batal
+          </button>
+          <button type="button" id="btn-confirm-hapus" onclick="executeConfirmDelete()"
+            class="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold shadow-sm">
+            Ya, Hapus
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT AKUN PENGGUNA (KHUSUS ADMIN) -->
+  <div id="modal-user" class="modal-backdrop hidden-el" role="dialog" aria-modal="true">
+    <div class="modal-panel max-w-md">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/60">
+        <h3 class="text-base font-bold text-slate-900">Edit Akun Pengguna</h3>
+        <button type="button" onclick="closeModal('modal-user')" class="text-slate-400 hover:text-slate-700 text-lg">
+          <i class="bi bi-x-lg"></i>
+        </button>
+      </div>
+      <form id="form-user" onsubmit="handleSaveUserEdit(event)" class="p-5 space-y-3.5">
+        <input type="hidden" id="edit-user-id">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+          <input type="text" id="edit-user-username" disabled
+            class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-100 text-sm text-slate-600">
+        </div>
+        <div>
+          <label for="edit-user-nama" class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap</label>
+          <input type="text" id="edit-user-nama" required minlength="3"
+            class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 outline-none">
+        </div>
+        <div>
+          <label for="edit-user-role" class="block text-xs font-semibold text-slate-700 mb-1">Hak Akses (Role)</label>
+          <select id="edit-user-role" onchange="toggleEditUserSchoolField()" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none">
+            <option value="Admin">Admin</option>
+            <option value="Kepala Sekolah">Kepala Sekolah</option>
+            <option value="Guru">Guru</option>
+          </select>
+        </div>
+        <div id="edit-user-school-wrap">
+          <label for="edit-user-school" class="block text-xs font-semibold text-slate-700 mb-1">Satuan Pendidikan</label>
+          <select id="edit-user-school" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none">
+            <option value="SMP Tut Wuri Handayani Makassar">SMP Tut Wuri Handayani Makassar</option>
+                <option value="SMAS Tut Wuri Handayani Makassar">SMAS Tut Wuri Handayani Makassar</option>
+                <option value="SMKS Handayani Makassar">SMKS Handayani Makassar</option>
+          </select>
+        </div>
+        <div>
+          <label for="edit-user-password" class="block text-xs font-semibold text-slate-700 mb-1">Reset Password (opsional)</label>
+          <input type="password" id="edit-user-password" minlength="6" placeholder="Kosongkan jika tidak diubah"
+            class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-blue-600 outline-none">
+        </div>
+        <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
+          <button type="button" onclick="closeModal('modal-user')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700">
+            Batal
+          </button>
+          <button type="submit"
+            class="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm">
+            Simpan Perubahan
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- JavaScript Frontend -->
+  <?!= include('Scripts'); ?>
+</body>
+</html>

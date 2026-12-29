@@ -1,0 +1,1601 @@
+<script>
+  /* =====================================================================
+   * 7 ASPEK PENGAMATAN RESMI (SESUAI FORMULIR PDF YANG DIUNGGAH)
+   * ===================================================================== */
+  const DEFAULT_ASPEK_LIST = [
+    { no: 1, nama: 'Perencanaan Pembelajaran', indikator: 'RPP/Modul Ajar, silabus, pemetaan materi' },
+    { no: 2, nama: 'Penguasaan & Penyampaian Materi', indikator: 'Kejelasan konsep, metode, diferensiasi' },
+    { no: 3, nama: 'Pengelolaan Kelas', indikator: 'Disiplin, keaktifan siswa, manajemen waktu' },
+    { no: 4, nama: 'Pemanfaatan Media & Sumber Belajar', indikator: 'Alat peraga, teknologi, bahan ajar' },
+    { no: 5, nama: 'Penilaian & Umpan Balik', indikator: 'Asesmen formatif/sumatif, tindak lanjut remedial' },
+    { no: 6, nama: 'Kedisiplinan & Administrasi', indikator: 'Ketepatan waktu hadir, jurnal mengajar, presensi' },
+    { no: 7, nama: 'Aspek Lainnya', indikator: 'Komunikasi orang tua, rekan sejawat, dll.' }
+  ];
+
+  /* =====================================================================
+   * STATE & SAFE STORAGE (AMAN DI DALAM IFRAME GOOGLE APPS SCRIPT)
+   * ===================================================================== */
+  const DEFAULT_SCHOOL_LIST = [
+    'SMP Tut Wuri Handayani Makassar',
+    'SMAS Tut Wuri Handayani Makassar',
+    'SMKS Handayani Makassar'
+  ];
+
+  const APP_STATE = {
+    token: null,
+    user: null,
+    hasAdmin: false,
+    rows: [],
+    semesters: [],
+    aspekList: DEFAULT_ASPEK_LIST.slice(),
+    stats: {
+      totalAspek: 0,
+      menungguVerifikasi: 0,
+      terverifikasi: 0,
+      dibatalkan: 0,
+      rataRataPersentase: 0
+    },
+    chartData: { labels: [], values: [], counts: [], hasData: false },
+    schools: DEFAULT_SCHOOL_LIST.slice(),
+    schoolSettingsMap: {},
+    schoolSettings: {
+      namaSekolah: DEFAULT_SCHOOL_LIST[0],
+      alamatSekolah: 'Makassar, Sulawesi Selatan',
+      kota: 'Makassar',
+      namaKepsek: '',
+      nrksKepsek: ''
+    },
+    usersList: [],
+    filters: {
+      satuan_pendidikan: 'semua',
+      semester: 'semua',
+      status: 'semua',
+      search: ''
+    },
+    pendingDelete: null,
+    chartInstance: null,
+    searchTimer: null,
+    activeView: 'dashboard'
+  };
+
+  const TOKEN_KEY = 'gas_pengamatan_guru_token_v1';
+
+  const _memoryStore = {};
+  const safeStorage = {
+    get: function (key) {
+      try {
+        const val = window.localStorage.getItem(key);
+        if (val !== null) return val;
+      } catch (err) {
+        // Fallback ke memori jika storage diblokir (Safari ITP / Firefox ETP / Incognito)
+      }
+      return Object.prototype.hasOwnProperty.call(_memoryStore, key) ? _memoryStore[key] : null;
+    },
+    set: function (key, value) {
+      _memoryStore[key] = String(value);
+      try {
+        window.localStorage.setItem(key, value);
+      } catch (err) {
+        // Fallback ke memori
+      }
+    },
+    remove: function (key) {
+      delete _memoryStore[key];
+      try {
+        window.localStorage.removeItem(key);
+      } catch (err) {
+        // Abaikan
+      }
+    }
+  };
+
+  function pad2(n) {
+    const s = String(n);
+    return s.length < 2 ? '0' + s : s;
+  }
+
+  window.onerror = function (msg) {
+    hideLoading();
+    showToast('Terjadi kesalahan antarmuka: ' + msg, 'error');
+    return false;
+  };
+
+  /* =====================================================================
+   * HELPER UI: ESCAPE HTML, TOAST, LOADING, MODAL, ASPEK
+   * ===================================================================== */
+  function escapeHtml(str) {
+    return String(str === null || str === undefined ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getAspekIndikator(aspekName) {
+    const found = APP_STATE.aspekList.find(function (a) { return a.nama === aspekName; });
+    return found ? found.indikator : '';
+  }
+
+  function populateAspekSelect() {
+    const sel = document.getElementById('obs-aspek');
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">-- Pilih Aspek Pengamatan --</option>';
+    APP_STATE.aspekList.forEach(function (a) {
+      const opt = document.createElement('option');
+      opt.value = a.nama;
+      opt.textContent = a.no + '. ' + a.nama;
+      sel.appendChild(opt);
+    });
+    if (prev) sel.value = prev;
+  }
+
+  function updateAspekHint() {
+    const sel = document.getElementById('obs-aspek');
+    const hint = document.getElementById('obs-aspek-hint');
+    if (!sel || !hint) return;
+    const indikator = getAspekIndikator(sel.value);
+    hint.textContent = indikator ? 'Cakupan: ' + indikator : '';
+  }
+
+  function showLoading(message) {
+    const el = document.getElementById('loading-overlay');
+    const txt = document.getElementById('loading-text');
+    if (txt) txt.textContent = message || 'Memproses...';
+    if (el) el.classList.remove('hidden-el');
+  }
+
+  function hideLoading() {
+    const el = document.getElementById('loading-overlay');
+    if (el) el.classList.add('hidden-el');
+  }
+
+  function showToast(message, type) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    const kind = type || 'info';
+    let iconClass = 'bi-info-circle-fill';
+    if (kind === 'success') iconClass = 'bi-check-circle-fill';
+    else if (kind === 'error') iconClass = 'bi-exclamation-octagon-fill';
+    else if (kind === 'warning') iconClass = 'bi-exclamation-triangle-fill';
+
+    const item = document.createElement('div');
+    item.className = 'toast-item toast-' + kind;
+    item.innerHTML =
+      '<i class="bi ' + iconClass + ' text-base shrink-0 mt-0.5"></i>' +
+      '<div class="flex-1 leading-snug">' + escapeHtml(message) + '</div>' +
+      '<button type="button" class="text-current opacity-60 hover:opacity-100 ml-1" aria-label="Tutup">&times;</button>';
+
+    const closeBtn = item.querySelector('button');
+    closeBtn.addEventListener('click', function () {
+      if (item.parentNode) item.parentNode.removeChild(item);
+    });
+
+    container.appendChild(item);
+    setTimeout(function () {
+      if (item.parentNode) item.parentNode.removeChild(item);
+    }, 4500);
+  }
+
+  function closeModal(modalId) {
+    const modal = document.getElementById(modalId);
+    if (modal) modal.classList.add('hidden-el');
+  }
+
+  function formatTanggalIndo(dateStr) {
+    if (!dateStr) return '-';
+    const clean = String(dateStr).split(' ')[0];
+    const parts = clean.split('-');
+    if (parts.length !== 3) return dateStr;
+    const bulan = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+    ];
+    const m = parseInt(parts[1], 10) - 1;
+    const d = parseInt(parts[2], 10);
+    if (isNaN(m) || isNaN(d) || !bulan[m]) return dateStr;
+    return d + ' ' + bulan[m] + ' ' + parts[0];
+  }
+
+  function statusBadgeHtml(status) {
+    if (status === 'Terverifikasi') {
+      return '<span class="badge-status badge-verified"><i class="bi bi-patch-check-fill"></i>Terverifikasi</span>';
+    }
+    if (status === 'Dibatalkan') {
+      return '<span class="badge-status badge-cancelled"><i class="bi bi-x-octagon-fill"></i>Dibatalkan</span>';
+    }
+    return '<span class="badge-status badge-pending"><i class="bi bi-hourglass-split"></i>Menunggu Verifikasi</span>';
+  }
+
+  function roleBadgeHtml(role) {
+    if (role === 'Admin') {
+      return '<span class="badge-status badge-role-admin"><i class="bi bi-shield-fill-check"></i>Admin</span>';
+    }
+    if (role === 'Kepala Sekolah') {
+      return '<span class="badge-status badge-role-kepsek"><i class="bi bi-award-fill"></i>Kepala Sekolah</span>';
+    }
+    return '<span class="badge-status badge-role-guru"><i class="bi bi-person-workspace"></i>Guru</span>';
+  }
+
+  /* =====================================================================
+   * WRAPPER GOOGLE.SCRIPT.RUN BERBASIS PROMISE
+   * ===================================================================== */
+  function callServer(fnName) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      if (typeof google === 'undefined' || !google.script || !google.script.run) {
+        reject(new Error('Koneksi Google Apps Script tidak tersedia.'));
+        return;
+      }
+      const runner = google.script.run
+        .withSuccessHandler(function (res) {
+          resolve(res);
+        })
+        .withFailureHandler(function (err) {
+          reject(err || new Error('Gagal memanggil server.'));
+        });
+      runner[fnName].apply(runner, args);
+    });
+  }
+
+  function handleUnauthorizedResponse(res) {
+    if (res && res.code === 'UNAUTHORIZED') {
+      safeStorage.remove(TOKEN_KEY);
+      APP_STATE.token = null;
+      APP_STATE.user = null;
+      showAuthScreen();
+      showToast(res.message || 'Sesi login berakhir. Silakan login kembali.', 'warning');
+      return true;
+    }
+    return false;
+  }
+
+  /* =====================================================================
+   * INISIALISASI APLIKASI
+   * ===================================================================== */
+  function initApp() {
+    populateAspekSelect();
+    applyPrintPaperSize();
+    checkAdminAvailability();
+
+    const savedToken = safeStorage.get(TOKEN_KEY);
+    if (savedToken) {
+      showLoading('Memverifikasi sesi...');
+      callServer('verifyToken', savedToken)
+        .then(function (res) {
+          hideLoading();
+          if (res && res.success && res.user) {
+            APP_STATE.token = savedToken;
+            APP_STATE.user = res.user;
+            enterApp();
+          } else {
+            safeStorage.remove(TOKEN_KEY);
+            showAuthScreen();
+          }
+        })
+        .catch(function () {
+          hideLoading();
+          safeStorage.remove(TOKEN_KEY);
+          showAuthScreen();
+        });
+    } else {
+      showAuthScreen();
+    }
+  }
+
+  window.addEventListener('resize', function () {
+    if (APP_STATE.chartInstance && APP_STATE.activeView === 'dashboard') {
+      APP_STATE.chartInstance.resize();
+    }
+  });
+
+  if (document.readyState !== 'loading') {
+    initApp();
+  } else {
+    document.addEventListener('DOMContentLoaded', initApp);
+  }
+
+  /* =====================================================================
+   * AUTENTIKASI (LOGIN, REGISTRASI, CEK ADMIN 1X, LOGOUT)
+   * ===================================================================== */
+  function showAuthScreen() {
+    document.getElementById('auth-section').classList.remove('hidden-el');
+    document.getElementById('app-section').classList.add('hidden-el');
+    checkAdminAvailability();
+  }
+
+  function switchAuthTab(tab) {
+    const loginForm = document.getElementById('form-login');
+    const regForm = document.getElementById('form-register');
+    const btnLogin = document.getElementById('tab-btn-login');
+    const btnReg = document.getElementById('tab-btn-register');
+
+    if (tab === 'register') {
+      loginForm.classList.add('hidden-el');
+      regForm.classList.remove('hidden-el');
+      btnReg.classList.add('bg-white', 'text-blue-800', 'shadow-sm');
+      btnReg.classList.remove('text-slate-600');
+      btnLogin.classList.remove('bg-white', 'text-blue-800', 'shadow-sm');
+      btnLogin.classList.add('text-slate-600');
+      checkAdminAvailability();
+    } else {
+      regForm.classList.add('hidden-el');
+      loginForm.classList.remove('hidden-el');
+      btnLogin.classList.add('bg-white', 'text-blue-800', 'shadow-sm');
+      btnLogin.classList.remove('text-slate-600');
+      btnReg.classList.remove('bg-white', 'text-blue-800', 'shadow-sm');
+      btnReg.classList.add('text-slate-600');
+    }
+  }
+
+  function toggleRegisterSchoolField() {
+    const role = document.getElementById('reg-role').value;
+    const wrap = document.getElementById('reg-school-wrap');
+    const sel = document.getElementById('reg-school');
+    if (!wrap || !sel) return;
+    if (role === 'Kepala Sekolah' || role === 'Guru') {
+      wrap.classList.remove('hidden-el');
+      sel.setAttribute('required', 'required');
+    } else {
+      wrap.classList.add('hidden-el');
+      sel.removeAttribute('required');
+      sel.value = '';
+    }
+  }
+
+  function togglePasswordVisibility(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const isPassword = input.type === 'password';
+    input.type = isPassword ? 'text' : 'password';
+    btn.innerHTML = isPassword ? '<i class="bi bi-eye-slash"></i>' : '<i class="bi bi-eye"></i>';
+  }
+
+  function checkAdminAvailability() {
+    callServer('checkAdminExists')
+      .then(function (res) {
+        if (res && res.success) {
+          applyAdminRoleVisibility(Boolean(res.hasAdmin));
+        }
+      })
+      .catch(function () {
+        // Biarkan validasi server tetap menjadi pelindung utama
+      });
+  }
+
+  function applyAdminRoleVisibility(hasAdmin) {
+    APP_STATE.hasAdmin = hasAdmin;
+    const roleSelect = document.getElementById('reg-role');
+    const notice = document.getElementById('admin-role-notice');
+    if (!roleSelect) return;
+
+    let adminOpt = document.getElementById('opt-role-admin');
+    if (hasAdmin) {
+      if (adminOpt) {
+        adminOpt.remove();
+      }
+      if (roleSelect.value === 'Admin') {
+        roleSelect.value = '';
+      }
+      if (notice) notice.classList.remove('hidden-el');
+    } else {
+      if (!adminOpt) {
+        adminOpt = document.createElement('option');
+        adminOpt.value = 'Admin';
+        adminOpt.id = 'opt-role-admin';
+        adminOpt.textContent = 'Admin';
+        roleSelect.insertBefore(adminOpt, roleSelect.options[1] || null);
+      }
+      if (notice) notice.classList.add('hidden-el');
+    }
+  }
+
+  function handleLogin(event) {
+    event.preventDefault();
+    const username = document.getElementById('login-username').value.trim();
+    const password = document.getElementById('login-password').value;
+
+    if (!username || !password) {
+      showToast('Username dan password wajib diisi.', 'warning');
+      return;
+    }
+
+    showLoading('Memverifikasi login...');
+    callServer('loginUser', { username: username, password: password })
+      .then(function (res) {
+        hideLoading();
+        if (res && res.success) {
+          APP_STATE.token = res.token;
+          APP_STATE.user = res.user;
+          safeStorage.set(TOKEN_KEY, res.token);
+          document.getElementById('form-login').reset();
+          showToast(res.message, 'success');
+          enterApp();
+        } else {
+          showToast((res && res.message) || 'Login gagal.', 'error');
+        }
+      })
+      .catch(function (err) {
+        hideLoading();
+        showToast('Gagal login: ' + err.message, 'error');
+      });
+  }
+
+  function handleRegister(event) {
+    event.preventDefault();
+    const nama = document.getElementById('reg-nama').value.trim();
+    const username = document.getElementById('reg-username').value.trim().toLowerCase();
+    const password = document.getElementById('reg-password').value;
+    const confirm = document.getElementById('reg-confirm').value;
+    const role = document.getElementById('reg-role').value;
+    const school = (role === 'Kepala Sekolah' || role === 'Guru')
+      ? document.getElementById('reg-school').value
+      : 'Semua Sekolah';
+
+    if (nama.length < 3) {
+      showToast('Nama lengkap minimal 3 karakter.', 'warning');
+      return;
+    }
+    if (!/^[a-z0-9._-]{4,30}$/.test(username)) {
+      showToast('Username 4–30 karakter (huruf kecil, angka, ., _, -).', 'warning');
+      return;
+    }
+    if (password.length < 6) {
+      showToast('Password minimal 6 karakter.', 'warning');
+      return;
+    }
+    if (password !== confirm) {
+      showToast('Konfirmasi password tidak cocok.', 'warning');
+      return;
+    }
+    if (!role) {
+      showToast('Silakan pilih hak akses (role).', 'warning');
+      return;
+    }
+    if ((role === 'Kepala Sekolah' || role === 'Guru') && !school) {
+      showToast('Silakan pilih satuan pendidikan Anda.', 'warning');
+      return;
+    }
+
+    showLoading('Mendaftarkan akun baru...');
+    callServer('registerUser', {
+      nama_lengkap: nama,
+      username: username,
+      password: password,
+      confirm_password: confirm,
+      role: role,
+      satuan_pendidikan: school
+    })
+      .then(function (res) {
+        hideLoading();
+        if (res && typeof res.hasAdmin === 'boolean') {
+          applyAdminRoleVisibility(res.hasAdmin);
+        }
+        if (res && res.success) {
+          document.getElementById('form-register').reset();
+          showToast(res.message, 'success');
+          switchAuthTab('login');
+          document.getElementById('login-username').value = username;
+        } else {
+          showToast((res && res.message) || 'Pendaftaran gagal.', 'error');
+        }
+      })
+      .catch(function (err) {
+        hideLoading();
+        showToast('Gagal mendaftar: ' + err.message, 'error');
+      });
+  }
+
+  function handleLogout() {
+    const token = APP_STATE.token;
+    showLoading('Keluar dari aplikasi...');
+    const finishLogout = function () {
+      hideLoading();
+      safeStorage.remove(TOKEN_KEY);
+      APP_STATE.token = null;
+      APP_STATE.user = null;
+      APP_STATE.rows = [];
+      if (APP_STATE.chartInstance) {
+        APP_STATE.chartInstance.destroy();
+        APP_STATE.chartInstance = null;
+      }
+      showAuthScreen();
+      showToast('Anda telah keluar dari aplikasi.', 'info');
+    };
+    callServer('logoutUser', token).then(finishLogout, finishLogout);
+  }
+
+  /* =====================================================================
+   * MASUK KE APLIKASI & ROLE-BASED ACCESS CONTROL (RBAC)
+   * ===================================================================== */
+  function enterApp() {
+    document.getElementById('auth-section').classList.add('hidden-el');
+    document.getElementById('app-section').classList.remove('hidden-el');
+
+    const user = APP_STATE.user;
+    document.getElementById('header-user-name').textContent = user.nama_lengkap;
+    document.getElementById('header-user-role').textContent = user.role;
+    const schoolBadge = document.getElementById('header-user-school');
+    if (schoolBadge) {
+      schoolBadge.textContent = user.satuan_pendidikan || (user.role === 'Admin' ? 'Semua Sekolah' : '-');
+    }
+
+    if (user.role === 'Admin') {
+      APP_STATE.filters.satuan_pendidikan = 'semua';
+    } else {
+      APP_STATE.filters.satuan_pendidikan = user.satuan_pendidikan || DEFAULT_SCHOOL_LIST[0];
+    }
+
+    const lockedBadge = document.getElementById('data-school-locked-badge');
+    const lockedText = document.getElementById('data-school-locked-text');
+    if (lockedBadge && lockedText) {
+      if (user.role === 'Admin') {
+        lockedBadge.classList.add('hidden-el');
+      } else {
+        lockedBadge.classList.remove('hidden-el');
+        lockedText.textContent = user.satuan_pendidikan || '-';
+      }
+    }
+
+    applyRoleVisibility(user.role);
+    switchView('dashboard');
+    refreshAllData();
+  }
+
+  function applyRoleVisibility(role) {
+    const isAdmin = role === 'Admin';
+    const isKepsek = role === 'Kepala Sekolah';
+    const isGuru = role === 'Guru';
+
+    document.querySelectorAll('.role-admin-only').forEach(function (el) {
+      el.classList.toggle('hidden-el', !isAdmin);
+    });
+    document.querySelectorAll('.role-admin-kepsek').forEach(function (el) {
+      el.classList.toggle('hidden-el', !(isAdmin || isKepsek));
+    });
+    document.querySelectorAll('.role-admin-guru').forEach(function (el) {
+      el.classList.toggle('hidden-el', !(isAdmin || isGuru));
+    });
+
+    const dashSub = document.getElementById('dashboard-subtitle');
+    const dataSub = document.getElementById('data-subtitle');
+    if (isGuru) {
+      if (dashSub) dashSub.textContent = 'Menampilkan statistik & grafik 7 aspek untuk catatan pengamatan milik Anda.';
+      if (dataSub) dataSub.textContent = 'Tambah, edit, atau hapus catatan 7 aspek pengamatan milik Anda untuk diverifikasi Kepala Sekolah.';
+    } else if (isKepsek) {
+      if (dashSub) dashSub.textContent = 'Pantau seluruh pengamatan guru (7 aspek), verifikasi/pembatalan, dan cetak laporan.';
+      if (dataSub) dataSub.textContent = 'Mode Kepala Sekolah: verifikasi, pembatalan beserta catatan, dan cetak laporan.';
+    } else {
+      if (dashSub) dashSub.textContent = 'Akses penuh Administrator atas seluruh pengamatan guru (7 aspek resmi).';
+      if (dataSub) dataSub.textContent = 'Kelola seluruh 7 aspek pengamatan, verifikasi/pembatalan, serta manajemen pengguna.';
+    }
+  }
+
+  function switchView(viewName) {
+    const role = APP_STATE.user ? APP_STATE.user.role : '';
+    if (viewName === 'users' && role !== 'Admin') {
+      showToast('Akses ditolak: menu Manajemen Akun khusus Admin.', 'warning');
+      return;
+    }
+    if (viewName === 'print' && !(role === 'Admin' || role === 'Kepala Sekolah')) {
+      showToast('Akses ditolak: menu Cetak Laporan khusus Admin dan Kepala Sekolah.', 'warning');
+      return;
+    }
+
+    APP_STATE.activeView = viewName;
+
+    const views = {
+      dashboard: document.getElementById('view-dashboard'),
+      data: document.getElementById('view-data'),
+      print: document.getElementById('print-section'),
+      users: document.getElementById('view-users')
+    };
+
+    Object.keys(views).forEach(function (k) {
+      if (views[k]) views[k].classList.toggle('hidden-el', k !== viewName);
+      const navBtn = document.getElementById('nav-' + k);
+      if (navBtn) navBtn.classList.toggle('active', k === viewName);
+    });
+
+    if (viewName === 'dashboard') {
+      setTimeout(function () {
+        if (APP_STATE.chartInstance) {
+          APP_STATE.chartInstance.resize();
+        } else {
+          renderAspectChart(APP_STATE.chartData);
+        }
+      }, 60);
+    } else if (viewName === 'print') {
+      populateSchoolSettingsForm();
+      renderPrintPreview();
+    } else if (viewName === 'users') {
+      loadUsersList();
+    }
+  }
+
+  /* =====================================================================
+   * MUAT DATA, FILTER, PENCARIAN & KPI
+   * ===================================================================== */
+  function syncFiltersAndReload(source) {
+    const isAdmin = APP_STATE.user && APP_STATE.user.role === 'Admin';
+    if (source === 'dash') {
+      if (isAdmin) {
+        const dashSch = document.getElementById('dash-filter-school');
+        const dataSch = document.getElementById('data-filter-school');
+        if (dashSch) APP_STATE.filters.satuan_pendidikan = dashSch.value;
+        if (dataSch) dataSch.value = APP_STATE.filters.satuan_pendidikan;
+      }
+      APP_STATE.filters.semester = document.getElementById('dash-filter-semester').value;
+      APP_STATE.filters.status = document.getElementById('dash-filter-status').value;
+      document.getElementById('data-filter-semester').value = APP_STATE.filters.semester;
+      document.getElementById('data-filter-status').value = APP_STATE.filters.status;
+    } else if (source === 'data') {
+      if (isAdmin) {
+        const dataSch = document.getElementById('data-filter-school');
+        const dashSch = document.getElementById('dash-filter-school');
+        if (dataSch) APP_STATE.filters.satuan_pendidikan = dataSch.value;
+        if (dashSch) dashSch.value = APP_STATE.filters.satuan_pendidikan;
+      }
+      APP_STATE.filters.semester = document.getElementById('data-filter-semester').value;
+      APP_STATE.filters.status = document.getElementById('data-filter-status').value;
+      document.getElementById('dash-filter-semester').value = APP_STATE.filters.semester;
+      document.getElementById('dash-filter-status').value = APP_STATE.filters.status;
+    }
+    refreshAllData();
+  }
+
+  function debouncedSearch() {
+    clearTimeout(APP_STATE.searchTimer);
+    APP_STATE.searchTimer = setTimeout(function () {
+      APP_STATE.filters.search = document.getElementById('data-search').value.trim();
+      refreshAllData(true);
+    }, 320);
+  }
+
+  function refreshAllData(silent) {
+    if (!APP_STATE.token) return;
+    if (!silent) showLoading('Memuat data pengamatan...');
+
+    callServer('getDashboardData', APP_STATE.token, APP_STATE.filters)
+      .then(function (res) {
+        if (!silent) hideLoading();
+        if (handleUnauthorizedResponse(res)) return;
+        if (!res || !res.success) {
+          showToast((res && res.message) || 'Gagal memuat data.', 'error');
+          return;
+        }
+
+        APP_STATE.rows = res.rows || [];
+        APP_STATE.semesters = res.semesters || [];
+        if (Array.isArray(res.aspekList) && res.aspekList.length > 0) {
+          APP_STATE.aspekList = res.aspekList;
+          populateAspekSelect();
+        }
+        APP_STATE.stats = res.stats || APP_STATE.stats;
+        APP_STATE.chartData = res.chart || { labels: [], values: [], counts: [], hasData: false };
+        if (Array.isArray(res.schools) && res.schools.length) {
+          APP_STATE.schools = res.schools;
+        }
+        if (res.schoolSettingsMap) {
+          APP_STATE.schoolSettingsMap = res.schoolSettingsMap;
+        }
+        if (res.activeSchoolSettings) {
+          APP_STATE.schoolSettings = res.activeSchoolSettings;
+        }
+        populateSchoolSettingsForm();
+
+        populateSemesterDropdowns();
+        renderKpiCards();
+        renderAspectChart(APP_STATE.chartData);
+        renderRecentDashboardTable();
+        renderObservasiTable();
+        if (APP_STATE.activeView === 'print') {
+          renderPrintPreview();
+        }
+      })
+      .catch(function (err) {
+        if (!silent) hideLoading();
+        showToast('Gagal memuat data: ' + err.message, 'error');
+      });
+  }
+
+  function populateSemesterDropdowns() {
+    const ids = ['dash-filter-semester', 'data-filter-semester'];
+    const currentVal = APP_STATE.filters.semester || 'semua';
+
+    ids.forEach(function (id) {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      sel.innerHTML = '<option value="semua">Semua Semester</option>';
+      APP_STATE.semesters.forEach(function (sem) {
+        const opt = document.createElement('option');
+        opt.value = sem;
+        opt.textContent = sem;
+        sel.appendChild(opt);
+      });
+      const exists = Array.prototype.some.call(sel.options, function (o) {
+        return o.value === currentVal;
+      });
+      sel.value = exists ? currentVal : 'semua';
+    });
+  }
+
+  function renderKpiCards() {
+    const s = APP_STATE.stats;
+    document.getElementById('kpi-total').textContent = s.totalAspek;
+    document.getElementById('kpi-pending').textContent = s.menungguVerifikasi;
+    document.getElementById('kpi-verified').textContent = s.terverifikasi;
+    document.getElementById('kpi-cancelled').textContent = s.dibatalkan;
+    document.getElementById('kpi-average').textContent = s.rataRataPersentase + '%';
+  }
+
+  /* =====================================================================
+   * GRAFIK GARIS CHART.JS + PLUGIN DATALABELS (7 ASPEK URUT 1–7)
+   * ===================================================================== */
+  function wrapAxisLabel(label) {
+    // Membungkus label panjang jadi 2 baris agar rapi di sumbu X
+    const words = String(label || '').split(' ');
+    if (words.length <= 2) return label;
+    const mid = Math.ceil(words.length / 2);
+    return [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
+  }
+
+  function renderAspectChart(chartData) {
+    const emptyState = document.getElementById('chart-empty-state');
+    const wrapper = document.getElementById('chart-wrapper');
+    const canvas = document.getElementById('aspectLineChart');
+
+    if (!canvas) return;
+
+    const labels = (chartData && chartData.labels) || [];
+    const values = (chartData && chartData.values) || [];
+    const counts = (chartData && chartData.counts) || [];
+    const hasData = Boolean(chartData && (chartData.hasData || values.some(function (v) { return v !== null && v !== undefined; })));
+
+    if (!labels.length || !hasData) {
+      emptyState.classList.remove('hidden-el');
+      wrapper.classList.add('hidden-el');
+      if (APP_STATE.chartInstance) {
+        APP_STATE.chartInstance.destroy();
+        APP_STATE.chartInstance = null;
+      }
+      return;
+    }
+
+    emptyState.classList.add('hidden-el');
+    wrapper.classList.remove('hidden-el');
+
+    if (typeof Chart === 'undefined') {
+      APP_STATE._chartRetries = (APP_STATE._chartRetries || 0) + 1;
+      if (APP_STATE._chartRetries <= 25) {
+        setTimeout(function () {
+          renderAspectChart(chartData);
+        }, 200);
+      } else {
+        emptyState.classList.remove('hidden-el');
+        wrapper.classList.add('hidden-el');
+        showToast('Library grafik gagal dimuat. Periksa koneksi internet atau ekstensi pemblokir script di browser.', 'warning');
+      }
+      return;
+    }
+    APP_STATE._chartRetries = 0;
+
+    if (typeof ChartDataLabels !== 'undefined') {
+      try {
+        Chart.register(ChartDataLabels);
+      } catch (err) {
+        // Plugin sudah terdaftar
+      }
+    }
+
+    if (APP_STATE.chartInstance) {
+      APP_STATE.chartInstance.destroy();
+    }
+
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createLinearGradient(0, 0, 0, 300);
+    gradient.addColorStop(0, 'rgba(30, 64, 175, 0.20)');
+    gradient.addColorStop(1, 'rgba(30, 64, 175, 0.01)');
+
+    const formattedLabels = labels.map(function (l, i) {
+      return wrapAxisLabel((i + 1) + '. ' + l);
+    });
+
+    APP_STATE.chartInstance = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: formattedLabels,
+        datasets: [
+          {
+            label: 'Persentase Penilaian (%)',
+            data: values,
+            spanGaps: true,
+            borderColor: '#1e40af',
+            backgroundColor: gradient,
+            borderWidth: 3,
+            fill: true,
+            tension: 0.25,
+            pointStyle: 'circle',
+            pointRadius: 6,
+            pointHoverRadius: 9,
+            pointBackgroundColor: '#2563eb',
+            pointBorderColor: '#ffffff',
+            pointBorderWidth: 2.5,
+            pointHoverBackgroundColor: '#1e3a8a',
+            pointHoverBorderColor: '#ffffff',
+            pointHoverBorderWidth: 3
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 350 },
+        layout: {
+          padding: { top: 28, right: 20, left: 8, bottom: 8 }
+        },
+        scales: {
+          y: {
+            beginAtZero: true,
+            max: 115,
+            ticks: {
+              stepSize: 20,
+              color: '#475569',
+              font: { size: 11, weight: '600' },
+              callback: function (value) {
+                return value <= 100 ? value + '%' : '';
+              }
+            },
+            grid: {
+              color: 'rgba(148, 163, 184, 0.25)',
+              drawBorder: false
+            }
+          },
+          x: {
+            ticks: {
+              color: '#334155',
+              font: { size: 10.5, weight: '600' },
+              maxRotation: 0,
+              minRotation: 0
+            },
+            grid: {
+              display: false
+            }
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#0f172a',
+            titleFont: { size: 12, weight: 'bold' },
+            bodyFont: { size: 12 },
+            padding: 10,
+            cornerRadius: 8,
+            callbacks: {
+              title: function (items) {
+                if (!items.length) return '';
+                const idx = items[0].dataIndex;
+                return (idx + 1) + '. ' + labels[idx];
+              },
+              label: function (ctxItem) {
+                const idx = ctxItem.dataIndex;
+                const jml = counts[idx] || 0;
+                const val = ctxItem.parsed.y;
+                if (val === null || val === undefined) return 'Belum ada data';
+                return 'Rata-rata: ' + val + '% (' + jml + ' catatan)';
+              },
+              afterLabel: function (ctxItem) {
+                const idx = ctxItem.dataIndex;
+                const ind = getAspekIndikator(labels[idx]);
+                return ind ? 'Cakupan: ' + ind : '';
+              }
+            }
+          },
+          datalabels: {
+            display: function (ctxItem) {
+              const v = ctxItem.dataset.data[ctxItem.dataIndex];
+              return v !== null && v !== undefined;
+            },
+            align: 'top',
+            anchor: 'end',
+            offset: 6,
+            backgroundColor: '#1e3a8a',
+            borderColor: '#ffffff',
+            borderWidth: 1.5,
+            borderRadius: 6,
+            color: '#ffffff',
+            font: {
+              weight: 'bold',
+              size: 11
+            },
+            padding: { top: 3, bottom: 3, left: 6, right: 6 },
+            formatter: function (value) {
+              return value !== null && value !== undefined ? value + '%' : '';
+            }
+          }
+        }
+      }
+    });
+  }
+
+  /* =====================================================================
+   * RENDER TABEL DASHBOARD & TABEL DATA PENGAMATAN
+   * ===================================================================== */
+  function renderRecentDashboardTable() {
+    const tbody = document.getElementById('dashboard-recent-body');
+    if (!tbody) return;
+
+    const recent = APP_STATE.rows.slice(0, 5);
+    if (!recent.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="px-4 py-8 text-center text-slate-500 text-sm">Belum ada catatan pengamatan sesuai filter.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = recent.map(function (r) {
+      return (
+        '<tr class="hover:bg-slate-50/80 transition">' +
+          '<td class="px-4 py-3 font-semibold text-slate-800">' + escapeHtml(r.nama_guru) +
+            (r.mapel_kelas ? '<div class="text-xs font-normal text-slate-500">' + escapeHtml(r.mapel_kelas) + '</div>' : '') +
+            (r.satuan_pendidikan ? '<div class="text-[11px] font-medium text-blue-700">' + escapeHtml(r.satuan_pendidikan) + '</div>' : '') +
+          '</td>' +
+          '<td class="px-4 py-3 text-slate-600 text-xs sm:text-sm">' + escapeHtml(r.semester) + '</td>' +
+          '<td class="px-4 py-3 text-slate-800 font-medium">' + escapeHtml(r.aspek) + '</td>' +
+          '<td class="px-4 py-3 text-center"><span class="inline-block px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-800 font-bold text-xs">' + r.persentase + '%</span></td>' +
+          '<td class="px-4 py-3 text-center">' + statusBadgeHtml(r.status) + '</td>' +
+        '</tr>'
+      );
+    }).join('');
+  }
+
+  function renderObservasiTable() {
+    const tbody = document.getElementById('observasi-table-body');
+    if (!tbody) return;
+
+    if (!APP_STATE.rows.length) {
+      tbody.innerHTML = '<tr><td colspan="9" class="px-4 py-10 text-center text-slate-500 text-sm">Tidak ada data pengamatan yang ditemukan.</td></tr>';
+      return;
+    }
+
+    const role = APP_STATE.user ? APP_STATE.user.role : '';
+    const canEditDelete = role === 'Admin' || role === 'Guru';
+    const canVerify = role === 'Admin' || role === 'Kepala Sekolah';
+
+    tbody.innerHTML = APP_STATE.rows.map(function (r, idx) {
+      let actions = '<div class="flex items-center justify-center gap-1.5 flex-wrap">';
+
+      if (canVerify) {
+        actions +=
+          '<button type="button" onclick="openVerifikasiModal(\'' + escapeHtml(r.id_data) + '\')" ' +
+          'class="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1" title="Verifikasi atau Batalkan">' +
+          '<i class="bi bi-shield-check"></i><span>Verifikasi</span></button>';
+      }
+
+      if (canEditDelete) {
+        actions +=
+          '<button type="button" onclick="openObservasiModal(\'' + escapeHtml(r.id_data) + '\')" ' +
+          'class="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs" title="Edit">' +
+          '<i class="bi bi-pencil-square"></i></button>';
+        actions +=
+          '<button type="button" onclick="confirmDeleteObservasi(\'' + escapeHtml(r.id_data) + '\')" ' +
+          'class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs" title="Hapus">' +
+          '<i class="bi bi-trash3"></i></button>';
+      }
+
+      actions += '</div>';
+
+      const indikator = getAspekIndikator(r.aspek);
+      const catatanHtml = r.catatan_kepsek
+        ? '<div class="mt-1.5 text-[11px] leading-snug text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-left"><strong>Catatan Kepsek:</strong> ' + escapeHtml(r.catatan_kepsek) + '</div>'
+        : '';
+      const kebutuhanHtml = r.kebutuhan_pendampingan
+        ? '<div class="mt-1.5 text-[11px] leading-snug text-indigo-800 bg-indigo-50/70 border border-indigo-200 rounded-lg px-2 py-1"><strong>Pendampingan:</strong> ' + escapeHtml(r.kebutuhan_pendampingan) + '</div>'
+        : '';
+
+      return (
+        '<tr class="hover:bg-slate-50/70 transition align-top">' +
+          '<td class="px-3.5 py-3 text-center text-slate-500 font-semibold">' + (idx + 1) + '</td>' +
+          '<td class="px-3.5 py-3">' +
+            '<div class="font-bold text-slate-900">' + escapeHtml(r.nama_guru) + '</div>' +
+            (r.nip_nuptk ? '<div class="text-[11px] text-slate-500 font-mono">NUPTK: ' + escapeHtml(r.nip_nuptk) + '</div>' : '') +
+            (r.mapel_kelas ? '<div class="text-xs text-slate-600 mt-0.5">' + escapeHtml(r.mapel_kelas) + '</div>' : '') +
+            (r.satuan_pendidikan ? '<div class="text-[11px] text-slate-400">' + escapeHtml(r.satuan_pendidikan) + '</div>' : '') +
+          '</td>' +
+          '<td class="px-3.5 py-3">' +
+            '<div class="font-semibold text-slate-800 text-xs sm:text-sm">' + escapeHtml(r.semester) + '</div>' +
+            '<div class="text-xs text-slate-500 mt-0.5">' + escapeHtml(formatTanggalIndo(r.tanggal)) + '</div>' +
+          '</td>' +
+          '<td class="px-3.5 py-3">' +
+            '<div class="font-bold text-blue-900">' + escapeHtml(r.aspek) + '</div>' +
+            (indikator ? '<div class="text-[11px] text-slate-400 italic">(' + escapeHtml(indikator) + ')</div>' : '') +
+            '<div class="text-xs text-slate-700 mt-1 leading-relaxed">' + escapeHtml(r.deskripsi_kekurangan) + '</div>' +
+          '</td>' +
+          '<td class="px-3.5 py-3 text-xs text-slate-700 leading-relaxed">' + (r.dampak_pembelajaran ? escapeHtml(r.dampak_pembelajaran) : '<span class="text-slate-400 italic">-</span>') + '</td>' +
+          '<td class="px-3.5 py-3 text-center">' +
+            '<span class="inline-block px-2 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 font-extrabold text-xs">' + r.persentase + '%</span>' +
+          '</td>' +
+          '<td class="px-3.5 py-3 text-xs text-slate-700 leading-relaxed">' + escapeHtml(r.tindak_lanjut) + kebutuhanHtml + '</td>' +
+          '<td class="px-3.5 py-3 text-center">' + statusBadgeHtml(r.status) + catatanHtml + '</td>' +
+          '<td class="px-3.5 py-3 text-center">' + actions + '</td>' +
+        '</tr>'
+      );
+    }).join('');
+  }
+
+  /* =====================================================================
+   * MODAL TAMBAH / EDIT PENGAMATAN
+   * ===================================================================== */
+  function openObservasiModal(idData) {
+    populateAspekSelect();
+    const form = document.getElementById('form-observasi');
+    form.reset();
+    document.getElementById('obs-id').value = '';
+    document.getElementById('obs-aspek-hint').textContent = '';
+
+    const today = new Date();
+    const yyyy = today.getFullYear();
+    const mm = pad2(today.getMonth() + 1);
+    const dd = pad2(today.getDate());
+    document.getElementById('obs-tanggal').value = yyyy + '-' + mm + '-' + dd;
+
+    if (idData) {
+      const found = APP_STATE.rows.find(function (r) { return r.id_data === idData; });
+      if (!found) {
+        showToast('Data pengamatan tidak ditemukan.', 'error');
+        return;
+      }
+      document.getElementById('modal-observasi-title').textContent = 'Edit Catatan Pengamatan';
+      document.getElementById('obs-id').value = found.id_data;
+      document.getElementById('obs-nama-guru').value = found.nama_guru;
+      document.getElementById('obs-nip-nuptk').value = found.nip_nuptk || '';
+      const editSchSel = document.getElementById('obs-satuan-pendidikan');
+      editSchSel.value = found.satuan_pendidikan || '';
+      editSchSel.disabled = Boolean(APP_STATE.user && APP_STATE.user.role === 'Guru');
+      document.getElementById('obs-mapel-kelas').value = found.mapel_kelas || '';
+      document.getElementById('obs-semester').value = found.semester;
+      document.getElementById('obs-persentase').value = found.persentase;
+      document.getElementById('obs-tanggal').value = (found.tanggal || '').split(' ')[0];
+      document.getElementById('obs-aspek').value = found.aspek;
+      document.getElementById('obs-deskripsi').value = found.deskripsi_kekurangan;
+      document.getElementById('obs-dampak').value = found.dampak_pembelajaran || '';
+      document.getElementById('obs-tindak-lanjut').value = found.tindak_lanjut;
+      document.getElementById('obs-kebutuhan').value = found.kebutuhan_pendampingan || '';
+      updateAspekHint();
+    } else {
+      document.getElementById('modal-observasi-title').textContent = 'Tambah Catatan Pengamatan';
+      const schoolSel = document.getElementById('obs-satuan-pendidikan');
+      if (APP_STATE.user && APP_STATE.user.role === 'Guru') {
+        document.getElementById('obs-nama-guru').value = APP_STATE.user.nama_lengkap;
+        schoolSel.value = APP_STATE.user.satuan_pendidikan || '';
+        schoolSel.disabled = true;
+      } else {
+        schoolSel.disabled = false;
+        schoolSel.value = (APP_STATE.filters.satuan_pendidikan && APP_STATE.filters.satuan_pendidikan !== 'semua')
+          ? APP_STATE.filters.satuan_pendidikan
+          : '';
+      }
+      if (APP_STATE.filters.semester && APP_STATE.filters.semester !== 'semua') {
+        document.getElementById('obs-semester').value = APP_STATE.filters.semester;
+      }
+    }
+
+    document.getElementById('modal-observasi').classList.remove('hidden-el');
+  }
+
+  function handleSaveObservasi(event) {
+    event.preventDefault();
+    const idData = document.getElementById('obs-id').value.trim();
+    const payload = {
+      id_data: idData,
+      nama_guru: document.getElementById('obs-nama-guru').value.trim(),
+      nip_nuptk: document.getElementById('obs-nip-nuptk').value.trim(),
+      satuan_pendidikan: document.getElementById('obs-satuan-pendidikan').value.trim(),
+      mapel_kelas: document.getElementById('obs-mapel-kelas').value.trim(),
+      semester: document.getElementById('obs-semester').value.trim(),
+      persentase: Number(document.getElementById('obs-persentase').value),
+      tanggal: document.getElementById('obs-tanggal').value,
+      aspek: document.getElementById('obs-aspek').value,
+      deskripsi_kekurangan: document.getElementById('obs-deskripsi').value.trim(),
+      dampak_pembelajaran: document.getElementById('obs-dampak').value.trim(),
+      tindak_lanjut: document.getElementById('obs-tindak-lanjut').value.trim(),
+      kebutuhan_pendampingan: document.getElementById('obs-kebutuhan').value.trim()
+    };
+
+    if (!payload.aspek) {
+      showToast('Silakan pilih salah satu dari 7 aspek pengamatan resmi.', 'warning');
+      return;
+    }
+    if (isNaN(payload.persentase) || payload.persentase < 0 || payload.persentase > 100) {
+      showToast('Nilai persentase harus berada di antara 0 sampai 100.', 'warning');
+      return;
+    }
+
+    const fnName = idData ? 'updatePengamatan' : 'createPengamatan';
+    showLoading(idData ? 'Memperbarui data...' : 'Menyimpan data baru...');
+
+    callServer(fnName, APP_STATE.token, payload)
+      .then(function (res) {
+        hideLoading();
+        if (handleUnauthorizedResponse(res)) return;
+        if (res && res.success) {
+          closeModal('modal-observasi');
+          showToast(res.message, 'success');
+          refreshAllData(true);
+        } else {
+          showToast((res && res.message) || 'Gagal menyimpan data.', 'error');
+        }
+      })
+      .catch(function (err) {
+        hideLoading();
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      });
+  }
+
+  /* =====================================================================
+   * MODAL VERIFIKASI & PEMBATALAN (ADMIN / KEPALA SEKOLAH)
+   * ===================================================================== */
+  function openVerifikasiModal(idData) {
+    const found = APP_STATE.rows.find(function (r) { return r.id_data === idData; });
+    if (!found) {
+      showToast('Data tidak ditemukan.', 'error');
+      return;
+    }
+
+    document.getElementById('ver-id').value = found.id_data;
+    document.getElementById('ver-summary-title').textContent = found.nama_guru + ' — ' + found.aspek + ' (' + found.persentase + '%)';
+    document.getElementById('ver-summary-sub').textContent = found.semester + ' • Status saat ini: ' + found.status;
+    document.getElementById('ver-status').value = found.status === 'Menunggu Verifikasi' ? 'Terverifikasi' : found.status;
+    document.getElementById('ver-catatan').value = found.catatan_kepsek || '';
+    toggleCatatanRequirement();
+
+    document.getElementById('modal-verifikasi').classList.remove('hidden-el');
+  }
+
+  function toggleCatatanRequirement() {
+    const status = document.getElementById('ver-status').value;
+    const reqLabel = document.getElementById('ver-catatan-req');
+    const catatanEl = document.getElementById('ver-catatan');
+    if (status === 'Dibatalkan') {
+      reqLabel.classList.remove('hidden-el');
+      catatanEl.setAttribute('required', 'required');
+    } else {
+      reqLabel.classList.add('hidden-el');
+      catatanEl.removeAttribute('required');
+    }
+  }
+
+  function handleUpdateStatus(event) {
+    event.preventDefault();
+    const idData = document.getElementById('ver-id').value.trim();
+    const status = document.getElementById('ver-status').value;
+    const catatan = document.getElementById('ver-catatan').value.trim();
+
+    if (status === 'Dibatalkan' && catatan.length < 3) {
+      showToast('Harap tuliskan alasan pembatalan minimal 3 karakter.', 'warning');
+      return;
+    }
+
+    showLoading('Memperbarui status...');
+    callServer('updateStatusPengamatan', APP_STATE.token, {
+      id_data: idData,
+      status: status,
+      catatan_kepsek: catatan
+    })
+      .then(function (res) {
+        hideLoading();
+        if (handleUnauthorizedResponse(res)) return;
+        if (res && res.success) {
+          closeModal('modal-verifikasi');
+          showToast(res.message, 'success');
+          refreshAllData(true);
+        } else {
+          showToast((res && res.message) || 'Gagal memperbarui status.', 'error');
+        }
+      })
+      .catch(function (err) {
+        hideLoading();
+        showToast('Gagal memperbarui status: ' + err.message, 'error');
+      });
+  }
+
+  /* =====================================================================
+   * KONFIRMASI HAPUS (OBSERVASI & AKUN)
+   * ===================================================================== */
+  function confirmDeleteObservasi(idData) {
+    const found = APP_STATE.rows.find(function (r) { return r.id_data === idData; });
+    const label = found ? (found.nama_guru + ' - ' + found.aspek) : 'catatan ini';
+    APP_STATE.pendingDelete = { type: 'observasi', id: idData };
+    document.getElementById('hapus-message').textContent =
+      'Apakah Anda yakin ingin menghapus catatan pengamatan "' + label + '"? Tindakan ini tidak dapat dibatalkan.';
+    document.getElementById('modal-hapus').classList.remove('hidden-el');
+  }
+
+  function confirmDeleteUser(idUser, username) {
+    APP_STATE.pendingDelete = { type: 'user', id: idUser };
+    document.getElementById('hapus-message').textContent =
+      'Apakah Anda yakin ingin menghapus akun "' + username + '"? Tindakan ini tidak dapat dibatalkan.';
+    document.getElementById('modal-hapus').classList.remove('hidden-el');
+  }
+
+  function executeConfirmDelete() {
+    const target = APP_STATE.pendingDelete;
+    if (!target) {
+      closeModal('modal-hapus');
+      return;
+    }
+
+    closeModal('modal-hapus');
+    showLoading('Menghapus data...');
+
+    const fnName = target.type === 'user' ? 'deleteUserByAdmin' : 'deletePengamatan';
+    callServer(fnName, APP_STATE.token, target.id)
+      .then(function (res) {
+        hideLoading();
+        APP_STATE.pendingDelete = null;
+        if (handleUnauthorizedResponse(res)) return;
+        if (res && res.success) {
+          showToast(res.message, 'success');
+          if (target.type === 'user') {
+            loadUsersList();
+          } else {
+            refreshAllData(true);
+          }
+        } else {
+          showToast((res && res.message) || 'Gagal menghapus data.', 'error');
+        }
+      })
+      .catch(function (err) {
+        hideLoading();
+        APP_STATE.pendingDelete = null;
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      });
+  }
+
+  /* =====================================================================
+   * MANAJEMEN AKUN PENGGUNA (KHUSUS ADMIN)
+   * ===================================================================== */
+  function loadUsersList() {
+    if (!APP_STATE.token || !APP_STATE.user || APP_STATE.user.role !== 'Admin') return;
+    const tbody = document.getElementById('users-table-body');
+    if (tbody) {
+      tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-8 text-center text-slate-500">Memuat daftar akun...</td></tr>';
+    }
+
+    callServer('getUsers', APP_STATE.token)
+      .then(function (res) {
+        if (handleUnauthorizedResponse(res)) return;
+        if (!res || !res.success) {
+          showToast((res && res.message) || 'Gagal memuat akun.', 'error');
+          return;
+        }
+        APP_STATE.usersList = res.data || [];
+        renderUsersTable();
+      })
+      .catch(function (err) {
+        showToast('Gagal memuat daftar akun: ' + err.message, 'error');
+      });
+  }
+
+  function renderUsersTable() {
+    const tbody = document.getElementById('users-table-body');
+    if (!tbody) return;
+
+    if (!APP_STATE.usersList.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-8 text-center text-slate-500">Belum ada akun terdaftar.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = APP_STATE.usersList.map(function (u, idx) {
+      const isMainAdmin = u.role === 'Admin';
+      const delBtn = isMainAdmin
+        ? '<span class="text-[11px] text-slate-400 italic px-1">Utama</span>'
+        : '<button type="button" onclick="confirmDeleteUser(\'' + escapeHtml(u.id_user) + '\', \'' + escapeHtml(u.username) + '\')" ' +
+          'class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs" title="Hapus Akun">' +
+          '<i class="bi bi-trash3"></i></button>';
+
+      return (
+        '<tr class="hover:bg-slate-50/70 transition">' +
+          '<td class="px-4 py-3 text-center text-slate-500 font-semibold">' + (idx + 1) + '</td>' +
+          '<td class="px-4 py-3 font-semibold text-slate-900">' + escapeHtml(u.nama_lengkap) + '</td>' +
+          '<td class="px-4 py-3 font-mono text-xs text-slate-700">' + escapeHtml(u.username) + '</td>' +
+          '<td class="px-4 py-3 text-center">' + roleBadgeHtml(u.role) + '</td>' +
+          '<td class="px-4 py-3 text-xs text-slate-700">' + escapeHtml(u.satuan_pendidikan || '-') + '</td>' +
+          '<td class="px-4 py-3 text-xs text-slate-500">' + escapeHtml(u.created_at || '-') + '</td>' +
+          '<td class="px-4 py-3 text-center">' +
+            '<div class="inline-flex items-center gap-1.5">' +
+              '<button type="button" onclick="openEditUserModal(\'' + escapeHtml(u.id_user) + '\')" ' +
+              'class="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs" title="Edit Akun">' +
+              '<i class="bi bi-pencil-square"></i></button>' +
+              delBtn +
+            '</div>' +
+          '</td>' +
+        '</tr>'
+      );
+    }).join('');
+  }
+
+  function toggleEditUserSchoolField() {
+    const role = document.getElementById('edit-user-role').value;
+    const wrap = document.getElementById('edit-user-school-wrap');
+    if (!wrap) return;
+    wrap.classList.toggle('hidden-el', role === 'Admin');
+  }
+
+  function openEditUserModal(idUser) {
+    const found = APP_STATE.usersList.find(function (u) { return u.id_user === idUser; });
+    if (!found) return;
+
+    document.getElementById('edit-user-id').value = found.id_user;
+    document.getElementById('edit-user-username').value = found.username;
+    document.getElementById('edit-user-nama').value = found.nama_lengkap;
+    document.getElementById('edit-user-password').value = '';
+
+    const roleSelect = document.getElementById('edit-user-role');
+    roleSelect.value = found.role;
+    const schSelect = document.getElementById('edit-user-school');
+    if (schSelect && found.satuan_pendidikan && found.satuan_pendidikan !== 'Semua Sekolah') {
+      schSelect.value = found.satuan_pendidikan;
+    }
+    toggleEditUserSchoolField();
+    roleSelect.disabled = found.role === 'Admin';
+    Array.prototype.forEach.call(roleSelect.options, function (opt) {
+      if (found.role !== 'Admin' && opt.value === 'Admin') {
+        opt.disabled = true;
+      } else {
+        opt.disabled = false;
+      }
+    });
+
+    document.getElementById('modal-user').classList.remove('hidden-el');
+  }
+
+  function handleSaveUserEdit(event) {
+    event.preventDefault();
+    const idUser = document.getElementById('edit-user-id').value;
+    const nama = document.getElementById('edit-user-nama').value.trim();
+    const role = document.getElementById('edit-user-role').value;
+    const school = role === 'Admin' ? 'Semua Sekolah' : document.getElementById('edit-user-school').value;
+    const passwordBaru = document.getElementById('edit-user-password').value;
+
+    showLoading('Memperbarui akun pengguna...');
+    callServer('updateUserByAdmin', APP_STATE.token, {
+      id_user: idUser,
+      nama_lengkap: nama,
+      role: role,
+      satuan_pendidikan: school,
+      password_baru: passwordBaru
+    })
+      .then(function (res) {
+        hideLoading();
+        if (handleUnauthorizedResponse(res)) return;
+        if (res && res.success) {
+          closeModal('modal-user');
+          showToast(res.message, 'success');
+          loadUsersList();
+        } else {
+          showToast((res && res.message) || 'Gagal memperbarui akun.', 'error');
+        }
+      })
+      .catch(function (err) {
+        hideLoading();
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      });
+  }
+
+  /* =====================================================================
+   * PRATINJAU & CETAK LAPORAN (A4 / F4 / LETTER) SESUAI FORMAT PDF
+   * ===================================================================== */
+  function getSelectedPrintSchool() {
+    const sel = document.getElementById('cfg-nama-sekolah');
+    if (APP_STATE.user && APP_STATE.user.role === 'Kepala Sekolah') {
+      return APP_STATE.user.satuan_pendidikan || DEFAULT_SCHOOL_LIST[0];
+    }
+    return (sel && sel.value) || DEFAULT_SCHOOL_LIST[0];
+  }
+
+  function populateSchoolSettingsForm() {
+    const sel = document.getElementById('cfg-nama-sekolah');
+    const isKepsek = APP_STATE.user && APP_STATE.user.role === 'Kepala Sekolah';
+    let targetSchool = isKepsek
+      ? (APP_STATE.user.satuan_pendidikan || DEFAULT_SCHOOL_LIST[0])
+      : ((APP_STATE.filters.satuan_pendidikan && APP_STATE.filters.satuan_pendidikan !== 'semua')
+          ? APP_STATE.filters.satuan_pendidikan
+          : (sel ? sel.value : DEFAULT_SCHOOL_LIST[0]));
+
+    if (DEFAULT_SCHOOL_LIST.indexOf(targetSchool) === -1) {
+      targetSchool = DEFAULT_SCHOOL_LIST[0];
+    }
+
+    if (sel) {
+      sel.value = targetSchool;
+      sel.disabled = Boolean(isKepsek);
+    }
+
+    const s = (APP_STATE.schoolSettingsMap && APP_STATE.schoolSettingsMap[targetSchool])
+      || APP_STATE.schoolSettings
+      || { namaSekolah: targetSchool, alamatSekolah: 'Makassar, Sulawesi Selatan', kota: 'Makassar', namaKepsek: '', nrksKepsek: '' };
+
+    APP_STATE.schoolSettings = s;
+    const setVal = function (id, val) {
+      const el = document.getElementById(id);
+      if (el) el.value = val || '';
+    };
+    setVal('cfg-alamat-sekolah', s.alamatSekolah);
+    setVal('cfg-kota', s.kota || 'Makassar');
+    setVal('cfg-nama-kepsek', s.namaKepsek);
+    setVal('cfg-nuptk-kepsek', s.nrksKepsek || s.nuptkKepsek || '');
+  }
+
+  function handlePrintSchoolChange() {
+    const selectedSchool = getSelectedPrintSchool();
+    if (APP_STATE.user && APP_STATE.user.role === 'Admin') {
+      APP_STATE.filters.satuan_pendidikan = selectedSchool;
+      const dashSch = document.getElementById('dash-filter-school');
+      const dataSch = document.getElementById('data-filter-school');
+      if (dashSch) dashSch.value = selectedSchool;
+      if (dataSch) dataSch.value = selectedSchool;
+      refreshAllData(true);
+    } else {
+      populateSchoolSettingsForm();
+      renderPrintPreview();
+    }
+  }
+
+  function saveSchoolSettingsHandler() {
+    const targetSchool = getSelectedPrintSchool();
+    const payload = {
+      namaSekolah: targetSchool,
+      alamatSekolah: document.getElementById('cfg-alamat-sekolah').value.trim(),
+      kota: document.getElementById('cfg-kota').value.trim() || 'Makassar',
+      namaKepsek: document.getElementById('cfg-nama-kepsek').value.trim(),
+      nrksKepsek: document.getElementById('cfg-nuptk-kepsek').value.trim()
+    };
+
+    showLoading('Menyimpan data sekolah & Kepala Sekolah...');
+    callServer('saveSchoolSettings', APP_STATE.token, payload)
+      .then(function (res) {
+        hideLoading();
+        if (handleUnauthorizedResponse(res)) return;
+        if (res && res.success) {
+          if (res.settingsMap) APP_STATE.schoolSettingsMap = res.settingsMap;
+          APP_STATE.schoolSettings = res.data;
+          populateSchoolSettingsForm();
+          renderPrintPreview();
+          showToast(res.message, 'success');
+        } else {
+          showToast((res && res.message) || 'Gagal menyimpan pengaturan.', 'error');
+        }
+      })
+      .catch(function (err) {
+        hideLoading();
+        showToast('Gagal menyimpan pengaturan: ' + err.message, 'error');
+      });
+  }
+
+  function applyPrintPaperSize() {
+    const sel = document.getElementById('print-paper-size');
+    const paper = sel ? sel.value : 'A4';
+    let sizeCss = 'A4 portrait';
+    if (paper === 'F4') sizeCss = '215mm 330mm';
+    else if (paper === 'Letter') sizeCss = 'Letter portrait';
+
+    let dynStyle = document.getElementById('dynamic-page-style');
+    if (!dynStyle) {
+      dynStyle = document.createElement('style');
+      dynStyle.id = 'dynamic-page-style';
+      document.head.appendChild(dynStyle);
+    }
+    dynStyle.textContent = '@media print { @page { size: ' + sizeCss + '; margin: 13mm 14mm 13mm 14mm; } }';
+  }
+
+  function renderPrintPreview() {
+    const s = APP_STATE.schoolSettings || {};
+    const schoolMeta = 'Satuan Pendidikan: ' + (s.namaSekolah || 'Nama Satuan Pendidikan / Sekolah') +
+      (s.alamatSekolah ? ' \u2022 ' + s.alamatSekolah : '');
+    document.getElementById('print-school-meta').textContent = schoolMeta;
+
+    const semLabel = APP_STATE.filters.semester === 'semua' ? 'Semua Semester' : APP_STATE.filters.semester;
+    const statusLabel = APP_STATE.filters.status === 'semua' ? 'Semua Status' : APP_STATE.filters.status;
+    document.getElementById('print-period-label').textContent =
+      'Periode Semester: ' + semLabel + ' \u2022 Status: ' + statusLabel;
+
+    document.getElementById('print-kpi-total').textContent = APP_STATE.stats.totalAspek;
+    document.getElementById('print-kpi-pending').textContent = APP_STATE.stats.menungguVerifikasi;
+    document.getElementById('print-kpi-verified').textContent = APP_STATE.stats.terverifikasi;
+    document.getElementById('print-kpi-cancelled').textContent = APP_STATE.stats.dibatalkan;
+    document.getElementById('print-kpi-avg').textContent = APP_STATE.stats.rataRataPersentase + '%';
+
+    // Konversi grafik garis Chart.js ke gambar PNG statis
+    const chartImg = document.getElementById('print-chart-image');
+    const chartEmpty = document.getElementById('print-chart-empty');
+    if (APP_STATE.chartInstance && APP_STATE.chartData.hasData) {
+      try {
+        chartImg.src = APP_STATE.chartInstance.toBase64Image('image/png', 1);
+        chartImg.classList.remove('hidden-el');
+        chartEmpty.classList.add('hidden-el');
+      } catch (err) {
+        chartImg.classList.add('hidden-el');
+        chartEmpty.classList.remove('hidden-el');
+      }
+    } else {
+      chartImg.classList.add('hidden-el');
+      chartEmpty.classList.remove('hidden-el');
+    }
+
+    // Tabel cetak sesuai Bagian B PDF
+    const tbody = document.getElementById('print-table-body');
+    const kebutuhanLines = [];
+    if (!APP_STATE.rows.length) {
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:16px;">Tidak ada data pengamatan untuk periode yang dipilih.</td></tr>';
+    } else {
+      tbody.innerHTML = APP_STATE.rows.map(function (r, idx) {
+        const ind = getAspekIndikator(r.aspek);
+        const catatanText = r.catatan_kepsek
+          ? '<div style="font-size:8pt; margin-top:3px; color:#334155;">Catatan: ' + escapeHtml(r.catatan_kepsek) + '</div>'
+          : '';
+        if (r.kebutuhan_pendampingan) {
+          kebutuhanLines.push('<strong>' + escapeHtml(r.nama_guru) + ' (' + escapeHtml(r.aspek) + '):</strong> ' + escapeHtml(r.kebutuhan_pendampingan));
+        }
+        return (
+          '<tr>' +
+            '<td style="text-align:center;">' + (idx + 1) + '</td>' +
+            '<td><strong>' + escapeHtml(r.nama_guru) + '</strong>' +
+              (r.nip_nuptk ? '<br><span style="font-size:8pt;">NUPTK: ' + escapeHtml(r.nip_nuptk) + '</span>' : '') +
+              (r.mapel_kelas ? '<br><span style="font-size:8pt;">' + escapeHtml(r.mapel_kelas) + '</span>' : '') +
+              '<br><span style="font-size:8pt; color:#475569;">' + escapeHtml(r.semester) + '</span>' +
+            '</td>' +
+            '<td><strong>' + escapeHtml(r.aspek) + '</strong>' +
+              (ind ? '<br><span style="font-size:8pt; color:#475569;">(' + escapeHtml(ind) + ')</span>' : '') +
+            '</td>' +
+            '<td>' + escapeHtml(r.deskripsi_kekurangan) + '</td>' +
+            '<td>' + (r.dampak_pembelajaran ? escapeHtml(r.dampak_pembelajaran) : '-') + '</td>' +
+            '<td style="text-align:center; font-weight:700;">' + r.persentase + '%</td>' +
+            '<td>' + escapeHtml(r.tindak_lanjut) + '</td>' +
+            '<td style="text-align:center;"><strong>' + escapeHtml(r.status) + '</strong>' + catatanText + '</td>' +
+          '</tr>'
+        );
+      }).join('');
+    }
+
+    // Bagian C: Kebutuhan Pendampingan
+    const kebBox = document.getElementById('print-kebutuhan-box');
+    if (kebutuhanLines.length > 0) {
+      kebBox.innerHTML = kebutuhanLines.map(function (line) {
+        return '<div style="margin-bottom:4px;">&bull; ' + line + '</div>';
+      }).join('');
+    } else {
+      kebBox.innerHTML = '<span style="font-style:italic; color:#64748b;">Tidak ada catatan kebutuhan pendampingan.</span>';
+    }
+
+    // Tanda tangan ganda sesuai PDF
+    const now = new Date();
+    const todayIso = now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+    const kota = s.kota || 'Kota';
+    document.getElementById('print-sign-date').textContent = kota + ', ' + formatTanggalIndo(todayIso);
+    document.getElementById('print-sign-name').textContent = s.namaKepsek || '........................................';
+    document.getElementById('print-sign-nuptk').textContent = 'NRKS. ' + (s.nrksKepsek || s.nuptkKepsek || '.......................');
+
+    // Jika semua catatan milik satu guru yang sama, tampilkan nama & NUPTK guru tersebut otomatis
+    const uniqueGurus = {};
+    APP_STATE.rows.forEach(function (r) {
+      if (r.nama_guru) uniqueGurus[r.nama_guru] = r.nip_nuptk || '';
+    });
+    const guruNames = Object.keys(uniqueGurus);
+    if (guruNames.length === 1) {
+      document.getElementById('print-sign-guru-name').textContent = guruNames[0];
+      document.getElementById('print-sign-guru-nip').textContent = 'NUPTK. ' + (uniqueGurus[guruNames[0]] || '.......................');
+    } else {
+      document.getElementById('print-sign-guru-name').textContent = '........................................';
+      document.getElementById('print-sign-guru-nip').textContent = 'NUPTK. .......................';
+    }
+  }
+
+  function triggerPrint() {
+    applyPrintPaperSize();
+    renderPrintPreview();
+    setTimeout(function () {
+      window.print();
+    }, 150);
+  }
+</script>

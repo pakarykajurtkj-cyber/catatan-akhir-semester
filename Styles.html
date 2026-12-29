@@ -1,0 +1,430 @@
+<style>
+  :root {
+    --primary: #1e40af;
+    --primary-dark: #1e3a8a;
+    --primary-soft: #eff6ff;
+    --surface: #ffffff;
+    --canvas: #f8fafc;
+    --border: #e2e8f0;
+    --text-main: #0f172a;
+    --text-muted: #64748b;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    color-scheme: light;
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 #f1f5f9;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    background-color: var(--canvas);
+    color: var(--text-main);
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Fallback tinggi layar penuh aman untuk semua browser HP, Tablet & Laptop */
+  .min-h-screen-safe {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Hilangkan delay tap 300ms di HP/Tablet & perhalus scroll horizontal */
+  button,
+  a,
+  select,
+  input[type="button"],
+  input[type="submit"] {
+    touch-action: manipulation;
+  }
+
+  .overflow-x-auto,
+  .overflow-y-auto {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Pastikan warna teks form tetap terbaca di mode gelap otomatis browser HP */
+  input,
+  select,
+  textarea {
+    color: #0f172a;
+  }
+
+  /* Mencegah auto-zoom pada input di iOS Safari */
+  @media (max-width: 768px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+
+  /* Scrollbar halus */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #f1f5f9;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+  }
+
+  /* Kartu & animasi halus */
+  .card-surface {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.03);
+  }
+
+  .kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 1.15rem 1.25rem;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  }
+
+  .kpi-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06);
+    border-color: #cbd5e1;
+  }
+
+  .nav-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 1rem;
+    border-radius: 10px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #475569;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+
+  .nav-tab:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+
+  .nav-tab.active {
+    background: #eff6ff;
+    color: #1e40af;
+    box-shadow: inset 0 0 0 1px #bfdbfe;
+  }
+
+  /* Badge Status */
+  .badge-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge-pending {
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fde68a;
+  }
+  .badge-verified {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #bbf7d0;
+  }
+  .badge-cancelled {
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+  }
+
+  /* Badge Role */
+  .badge-role-admin {
+    background: #ede9fe;
+    color: #5b21b6;
+    border: 1px solid #ddd6fe;
+  }
+  .badge-role-kepsek {
+    background: #e0f2fe;
+    color: #075985;
+    border: 1px solid #bae6fd;
+  }
+  .badge-role-guru {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+  }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.48);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+  }
+  .modal-panel {
+    background: #ffffff;
+    border-radius: 18px;
+    width: 100%;
+    max-height: 92vh;
+    max-height: 92dvh;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+    border: 1px solid #e2e8f0;
+    overflow: hidden;
+    animation: modalIn 0.16s ease-out;
+  }
+  @keyframes modalIn {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  /* Toast notification */
+  #toast-container {
+    position: fixed;
+    top: 1rem;
+    right: 1rem;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    max-width: 360px;
+    width: calc(100% - 2rem);
+    pointer-events: none;
+  }
+  .toast-item {
+    pointer-events: auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    padding: 0.85rem 1rem;
+    border-radius: 12px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+    border: 1px solid transparent;
+    background: #ffffff;
+    animation: toastIn 0.2s ease-out;
+  }
+  .toast-success { border-color: #bbf7d0; background: #f0fdf4; color: #14532d; }
+  .toast-error   { border-color: #fecaca; background: #fef2f2; color: #7f1d1d; }
+  .toast-warning { border-color: #fde68a; background: #fffbeb; color: #78350f; }
+  .toast-info    { border-color: #bfdbfe; background: #eff6ff; color: #1e3a8a; }
+  @keyframes toastIn {
+    from { opacity: 0; transform: translateX(18px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  /* Container grafik garis responsif */
+  .chart-box {
+    position: relative;
+    width: 100%;
+    height: 340px;
+  }
+  @media (max-width: 640px) {
+    .chart-box {
+      height: 290px;
+    }
+  }
+
+  /* Area pratinjau cetak */
+  .print-paper-preview {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 2rem;
+    box-shadow: 0 6px 24px rgba(15, 23, 42, 0.08);
+    color: #0f172a;
+  }
+
+  .print-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10.5pt;
+  }
+  .print-table th,
+  .print-table td {
+    border: 1px solid #334155;
+    padding: 7px 9px;
+    vertical-align: top;
+  }
+  .print-table th {
+    background: #e2e8f0;
+    color: #0f172a;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .print-keep-together {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-tail-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    break-before: avoid;
+    page-break-before: avoid;
+  }
+
+  .signature-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    break-before: avoid;
+    page-break-before: avoid;
+  }
+
+  .hidden-el {
+    display: none !important;
+  }
+
+  /* =========================================================
+   * ATURAN KHUSUS CETAK (@media print)
+   * ========================================================= */
+  @page {
+    size: A4 portrait;
+    margin: 14mm 15mm 14mm 15mm;
+  }
+
+  @media print {
+    html,
+    body {
+      background: #ffffff !important;
+      color: #000000 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      min-height: auto !important;
+      width: 100% !important;
+    }
+
+    .no-print,
+    #auth-section,
+    #app-header,
+    #app-nav,
+    #toast-container,
+    #loading-overlay,
+    #modal-observasi,
+    #modal-verifikasi,
+    #modal-hapus,
+    #modal-user,
+    #print-toolbar {
+      display: none !important;
+    }
+
+    #app-section,
+    #print-section {
+      display: block !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      max-width: 100% !important;
+      width: 100% !important;
+    }
+
+    #view-dashboard,
+    #view-data,
+    #view-users {
+      display: none !important;
+    }
+
+    .print-paper-preview {
+      border: none !important;
+      box-shadow: none !important;
+      border-radius: 0 !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      width: 100% !important;
+    }
+
+    .print-table {
+      font-size: 9pt !important;
+    }
+
+    .print-table th,
+    .print-table td {
+      padding: 5px 7px !important;
+    }
+
+    .print-table th {
+      background: #e5e7eb !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .print-table tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .print-table tbody tr:last-child {
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    #print-section-c {
+      break-after: avoid !important;
+      page-break-after: avoid !important;
+    }
+
+    .print-tail-block {
+      margin-top: 12px !important;
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+      break-before: avoid !important;
+      page-break-before: avoid !important;
+    }
+
+    .signature-block {
+      margin-top: 14px !important;
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+      break-before: avoid !important;
+      page-break-before: avoid !important;
+    }
+
+    .print-chart-img {
+      max-height: 205px !important;
+      width: auto !important;
+      margin: 0 auto !important;
+    }
+  }
+</style>
